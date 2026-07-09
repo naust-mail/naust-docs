@@ -1,0 +1,13 @@
+{
+  "title": "Services",
+  "pages": [
+    "overview",
+    "rav",
+    "rspamd",
+    "spamassassin",
+    "radicale",
+    "filebrowser",
+    "clamav",
+    "..."
+  ]
+}

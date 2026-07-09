@@ -1,0 +1,88 @@
+---
+title: SpamAssassin
+description: The legacy spam filtering stack - SpamAssassin, OpenDKIM, OpenDMARC, and Postgrey as separate services. Bare metal only.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+SpamAssassin is the alternative spam filter (`SPAM_FILTER=spamassassin`). It is bare metal only - Docker deployments always use rspamd.
+
+<Callout type="info">
+rspamd is the default and does everything SpamAssassin does in a single service. SpamAssassin is the right choice if you are migrating from a classic Mail-in-a-Box install and want to preserve your existing Bayes training data, or if you have a specific requirement for the SpamAssassin rule set.
+</Callout>
+
+## What gets installed
+
+The SpamAssassin stack is four separate services where rspamd is one:
+
+| Service | Role |
+|---------|------|
+| **spampd** | Proxy that sits between Postfix and Dovecot. Receives mail from Postfix over LMTP, runs SpamAssassin on it, passes it to Dovecot. |
+| **SpamAssassin** | Scores messages using rule-based and Bayesian analysis. Adds `X-Spam-Status` and `X-Spam-Score` headers. |
+| **OpenDKIM** | Signs outbound mail with DKIM. Verifies inbound DKIM signatures. |
+| **OpenDMARC** | Enforces DMARC policy on inbound mail. Adds `Authentication-Results` headers used by SpamAssassin's scoring rules. |
+| **Postgrey** | Greylisting daemon. Temporarily rejects mail from unknown senders, forcing a retry. Delay is 180 seconds. |
+
+All four run as separate systemd services. If any one is down, filtering degrades silently - Postfix keeps delivering mail, just without that service's checks.
+
+## Bayes classifier
+
+SpamAssassin's Bayes classifier learns from your mail automatically. When you move a message into the Spam folder, Dovecot calls `sa-learn --spam` on it via an imap_sieve script. Moving a message out of Spam calls `sa-learn --ham`.
+
+Training data is stored at `/home/user-data/mail/spamassassin/bayes`. It starts empty on a fresh install - Bayes scores are unreliable until the classifier has seen enough messages. Move obvious spam and ham through the Spam folder to build up the training set.
+
+To train manually from the command line:
+
+```bash title="train as spam"
+sudo sa-learn --spam /path/to/message.eml
+```
+
+```bash title="train as ham"
+sudo sa-learn --ham /path/to/message.eml
+```
+
+To check the current Bayes database state:
+
+```bash title="show Bayes database stats"
+sudo sa-learn --dump magic
+```
+
+The classifier needs at least 200 spam and 200 ham messages before Bayes scoring activates.
+
+## Greylisting
+
+Postgrey temporarily rejects mail from senders it has not seen before, with a 180-second minimum delay. Legitimate mail servers always retry; most spam sources do not.
+
+On a fresh install, every new sender hits the greylist. The first email from a new contact is delayed 3-60 minutes depending on the sending server's retry interval. This is expected - once a sender retries successfully, their details are cached and future mail delivers without delay.
+
+The Postgrey database is stored at `/home/user-data/mail/postgrey/db`.
+
+## Switching to rspamd
+
+Use `boxctl doctor` to switch - it backs up your Bayes training data before making any changes:
+
+```bash title="switch spam filter interactively"
+sudo boxctl doctor
+```
+
+Navigate to **Spam filter** and select rspamd. Setup installs rspamd and Redis, removes the SpamAssassin stack, and rewires Postfix's milter configuration. Your Bayes data is preserved in `/home/user-data/mail/spamassassin/bayes` but rspamd uses its own Redis-backed Bayes store - the old data is not imported automatically.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---------|-------------|
+| All mail passes through unscanned | spampd is down - check `systemctl status spampd` |
+| Outbound mail not DKIM-signed | OpenDKIM is down - check `systemctl status opendkim` |
+| No greylisting delay on new senders | Postgrey is down - check `systemctl status postgrey` |
+| Bayes scores not improving | Training data too thin - check `sudo sa-learn --dump magic` for message counts |
+
+For log output from any service:
+
+```bash title="check SpamAssassin stack logs"
+# spampd
+journalctl -u spampd -n 50
+# OpenDKIM
+journalctl -u opendkim -n 50
+# Postgrey
+journalctl -u postgrey -n 50
+```

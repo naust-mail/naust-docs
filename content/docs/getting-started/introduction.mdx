@@ -1,0 +1,39 @@
+---
+title: Install
+description: Choose your deployment path and get Naust running.
+---
+
+import { Card, Cards } from 'fumadocs-ui/components/card';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Naust runs in two modes. Pick the one that fits your setup:
+
+**Bare metal** - Installs directly onto an Ubuntu machine. The simpler path if you have
+a dedicated server or VPS and want the most straightforward setup.
+
+**Docker** - Runs every service in isolated containers. Good if you want to keep your
+host system clean, run alongside other services, or deploy on a machine you do not want
+to dedicate entirely to mail.
+
+Both paths are fully supported. The feature set is identical.
+
+## Before you begin
+
+Regardless of which path you choose, you need:
+
+- A domain name you control (e.g. `example.com`)
+- A hostname for this mail server (e.g. `mail.example.com`) with an A record pointing to your server's public IP
+- At least 512 MB RAM and 5 GB of free disk space (1 GB RAM recommended)
+- Ports 25, 465, 587, 993, 80, 443, and 53 open and not blocked by your hosting provider
+
+<Callout type="warn">
+Many residential ISPs and some cloud providers block outbound port 25. Check with your
+provider before proceeding - you cannot send mail without it.
+</Callout>
+
+## Choose your path
+
+<Cards>
+  <Card title="Bare Metal" href="/docs/getting-started/bare-metal" description="Install directly on Ubuntu 26.04, 24.04, or 22.04. The simplest path for a dedicated mail server." />
+  <Card title="Docker" href="/docs/getting-started/docker" description="Containerised deployment with Docker Compose. Good if you want service isolation or are running alongside other software." />
+</Cards>

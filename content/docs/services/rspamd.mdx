@@ -1,0 +1,171 @@
+---
+title: rspamd
+description: Modern spam filtering, DKIM signing, DMARC, and greylisting in one service.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+rspamd is the default spam filter (`SPAM_FILTER=rspamd`). It replaces four separate services
+from the SpamAssassin stack:
+
+| Replaced | By |
+|----------|----|
+| SpamAssassin | rspamd scoring |
+| OpenDKIM | rspamd DKIM signing module |
+| OpenDMARC | rspamd DMARC module |
+| Postgrey | rspamd greylisting module |
+
+Redis is required and installed automatically as rspamd's backend.
+
+<Callout type="info">
+If rspamd goes down, Postfix continues accepting and delivering all mail without any spam filtering or DKIM signing. This is a deliberate availability choice - the alternative would reject all inbound mail while rspamd is down. If you notice outbound mail arriving unsigned or spam flooding in, check rspamd and Redis first: `systemctl status rspamd redis-server`.
+</Callout>
+
+## Ports
+
+| Service | Port | Protocol |
+|---------|------|----------|
+| rspamd proxy worker (milter) | 11332 | TCP |
+| Redis | 6379 | TCP |
+| rspamd web UI | 11334 | HTTP |
+
+## Configuration
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    Config drop-ins are written to `/etc/rspamd/local.d/` by setup. You can add your own
+    overrides in `/etc/rspamd/override.d/`.
+  </Tab>
+  <Tab value="Docker">
+    Config drop-ins are written to `/etc/rspamd/local.d/` inside the `rspamd` container.
+    To add overrides, place files in `deploy/docker/mail/conf/rspamd/override.d/` in the
+    repo - these are mounted into the container at build time.
+  </Tab>
+</Tabs>
+
+## Greylisting
+
+Greylisting temporarily rejects mail from senders it has never seen before, forcing them to retry. Legitimate mail servers always retry; most spam sources do not.
+
+Mail with a valid DKIM signature bypasses greylisting entirely - most major sending services (Google, Microsoft, Fastmail, and similar) sign their outbound mail, so their messages deliver immediately. Unsigned mail from senders not yet in the Redis cache is temporarily rejected for 60 seconds, then accepted on retry. Once a sender retries successfully, their details are cached and future mail delivers without delay.
+
+On a fresh install Redis is empty, so every unsigned new sender hits the greylist. Most legitimate MTAs retry within a few minutes - so the first email from a new contact typically arrives shortly after the 60-second window. The recipient sees nothing during that window and has no way to know the message is delayed. This is expected behaviour, not a bug.
+
+If you find greylisting too aggressive on a fresh install, you can disable it:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```ini title="greylisting.conf"
+    # /etc/rspamd/local.d/greylisting.conf
+    enabled = false;
+    ```
+
+    Then restart rspamd:
+
+    ```bash title="apply config change"
+    # Apply the config change
+    systemctl restart rspamd
+    ```
+  </Tab>
+  <Tab value="Docker">
+    Add `greylisting.conf` to your override directory in the repo at
+    `deploy/docker/mail/conf/rspamd/override.d/greylisting.conf`:
+
+    ```ini title="greylisting.conf"
+    enabled = false;
+    ```
+
+    Then rebuild and restart the rspamd container:
+
+    ```bash title="rebuild and restart rspamd"
+    # Rebuild and restart rspamd to pick up the new config file
+    docker compose -f deploy/docker/docker-compose.yml up -d --build rspamd
+    ```
+  </Tab>
+</Tabs>
+
+## Bayes classifier
+
+rspamd's Bayes spam classifier starts with zero training data on a fresh install. Until it has learned from enough messages, scores may be erratic and some legitimate mail may land in the spam folder without an obvious reason.
+
+Train it from the command line:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash title="train as spam"
+    # Mark a message as spam
+    rspamc learn_spam < /path/to/message.eml
+    ```
+
+    ```bash title="train as ham"
+    # Mark a message as ham (not spam)
+    rspamc learn_ham < /path/to/message.eml
+    ```
+  </Tab>
+  <Tab value="Docker">
+    ```bash title="train as spam"
+    # Mark a message as spam
+    docker compose -f deploy/docker/docker-compose.yml exec rspamd \
+      rspamc learn_spam < /path/to/message.eml
+    ```
+
+    ```bash title="train as ham"
+    # Mark a message as ham (not spam)
+    docker compose -f deploy/docker/docker-compose.yml exec rspamd \
+      rspamc learn_ham < /path/to/message.eml
+    ```
+  </Tab>
+</Tabs>
+
+The rspamd web UI (port 11334) also has a training interface, but it is not exposed through nginx by default. To access it, use an SSH tunnel:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash title="SSH tunnel to rspamd web UI"
+    # Forward port 11334 from the server to your local machine
+    ssh -L 11334:localhost:11334 your-server
+    ```
+
+    Then open `http://localhost:11334` in your browser.
+  </Tab>
+  <Tab value="Docker">
+    Port 11334 is only on the container network. Tunnel through SSH and forward to the container:
+
+    ```bash title="SSH tunnel to rspamd web UI"
+    # Forward port 11334 from the rspamd container via the host to your local machine
+    ssh -L 11334:naust-rspamd:11334 your-server
+    ```
+
+    Then open `http://localhost:11334` in your browser.
+  </Tab>
+</Tabs>
+
+## Switching back to SpamAssassin
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    Use `boxctl doctor` to switch interactively - it backs up Bayes training data before making any changes:
+
+    ```bash title="switch spam filter interactively"
+    # Open the interactive service dashboard to switch spam filter
+    sudo boxctl doctor
+    ```
+
+    Navigate to **Spam filter** and select SpamAssassin. This installs SpamAssassin, OpenDKIM, OpenDMARC, and Postgrey, and removes rspamd.
+  </Tab>
+  <Tab value="Docker">
+    Set `SPAM_FILTER=spamassassin` in `deploy/docker/.env`, then rebuild and restart the stack:
+
+    ```bash title="rebuild stack with new spam filter"
+    # Rebuild and restart the stack with the new spam filter setting
+    docker compose -f deploy/docker/docker-compose.yml up -d --build
+    ```
+
+    <Callout type="warn">
+    Switching spam filters in Docker does not back up Bayes training data automatically.
+    The Redis volume (`redis-data`) contains rspamd's trained data. If you switch and later
+    switch back, the data will still be there as long as you have not run `docker compose down -v`.
+    </Callout>
+  </Tab>
+</Tabs>

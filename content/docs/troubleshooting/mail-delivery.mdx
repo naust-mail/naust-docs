@@ -1,0 +1,95 @@
+---
+title: Mail not being delivered
+description: Diagnose and fix outbound mail that is queued, bouncing, or landing in spam.
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+
+## Outbound mail queued or bouncing
+
+Recipients report not receiving your email, and mail is stuck in the queue. Check Postfix
+to see whether messages are failing outright or piling up:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash
+    # Check the queue
+    mailq
+
+    # Check recent Postfix logs
+    journalctl -u postfix -n 100
+
+    # Check if Postfix is running
+    systemctl status postfix
+    ```
+  </Tab>
+  <Tab value="Docker">
+    ```bash
+    # Show the outbound mail queue
+    docker compose -f deploy/docker/docker-compose.yml exec mail postqueue -p
+    # Tail Postfix and Dovecot logs
+    docker compose -f deploy/docker/docker-compose.yml logs -f mail
+    ```
+  </Tab>
+</Tabs>
+
+Also run **System > Status Checks** in the admin panel - it reports MX record issues, SPF misconfigurations, DKIM problems, and reverse DNS failures, which are the most common causes.
+
+| Cause | How to check | Fix |
+|-------|-------------|-----|
+| MX record wrong | `dig MX yourdomain.com` | MX must point to your primary hostname |
+| PTR record not set | Admin panel Status Checks | Set reverse DNS at your hosting provider (not your registrar) |
+| SPF record missing | Admin panel Status Checks | Admin panel shows the required record |
+| Port 25 blocked | `telnet smtp.gmail.com 25` from the server | Request unblocking from your hosting provider, or configure an [SMTP relay](/docs/configuration/smtp-relay) |
+
+---
+
+## Emails going to spam
+
+Delivered mail lands in recipients' spam folders. Work through these causes in order - they
+account for the vast majority of spam folder issues:
+
+<Steps>
+  <Step>
+    ### Check DNS authentication records
+
+    Run **System > Status Checks** in the admin panel. SPF, DKIM, and DMARC must all show green. A single missing record is enough to tank deliverability. Use [mail-tester.com](https://www.mail-tester.com) to get a score - it shows exactly which records are failing and what receivers see.
+  </Step>
+  <Step>
+    ### Check rspamd is signing outbound mail
+
+    If rspamd goes down, Postfix keeps sending mail - but unsigned. Receivers that check DKIM see no signature at all, which looks like an untrusted sender.
+
+    <Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+      <Tab value="Bare metal">
+        ```bash
+        # Check rspamd and Redis are running
+        systemctl status rspamd redis-server
+        # Confirm the DKIM key file exists
+        ls /home/user-data/mail/dkim/
+        # Check rspamd logs for signing errors
+        journalctl -u rspamd -n 50
+        ```
+      </Tab>
+      <Tab value="Docker">
+        ```bash
+        # Check both containers are healthy
+        docker compose -f deploy/docker/docker-compose.yml ps rspamd redis
+        # Check rspamd logs for errors
+        docker compose -f deploy/docker/docker-compose.yml logs rspamd
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+  <Step>
+    ### Check your PTR record
+
+    Many receivers treat a missing or mismatched PTR record as a strong spam signal even when SPF and DKIM are correct. Set reverse DNS at your hosting provider (not your registrar) to match your mail server hostname exactly. The admin panel Status Checks flags this if it is wrong.
+  </Step>
+  <Step>
+    ### Fresh install greylisting
+
+    On a fresh install, the first email from any new contact is delayed 5-60 minutes by greylisting - this is not a spam issue but can look like one. See the [rspamd greylisting section](/docs/services/rspamd#greylisting) for details.
+  </Step>
+</Steps>

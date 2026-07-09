@@ -1,0 +1,10 @@
+{
+  "title": "Maintenance",
+  "pages": [
+    "upgrading",
+    "backups",
+    "migration-from-upstream",
+    "migration-to-upstream",
+    "..."
+  ]
+}

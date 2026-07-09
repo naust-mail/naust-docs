@@ -1,0 +1,132 @@
+---
+title: Services not running
+description: Fix rspamd, the management daemon, Radicale, or the admin panel when they are down or degraded.
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+## rspamd not running
+
+Spam filtering has stopped and `boxctl doctor` shows rspamd as degraded. rspamd will not
+start unless Redis is running, so check Redis first.
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash title="check Redis and rspamd status"
+    # Check if Redis and rspamd are running
+    systemctl status redis-server
+    systemctl status rspamd
+
+    # If Redis is down, restart it first, then rspamd
+    systemctl restart redis-server
+    systemctl restart rspamd
+    ```
+
+    Check logs if it still fails:
+
+    ```bash title="rspamd logs"
+    # Last 100 rspamd log lines
+    journalctl -u rspamd -n 100
+    ```
+  </Tab>
+  <Tab value="Docker">
+    The `rspamd` container depends on `redis`. Check both:
+
+    ```bash title="check, inspect, and restart rspamd + redis"
+    # Check status of redis and rspamd containers
+    docker compose -f deploy/docker/docker-compose.yml ps redis rspamd
+    # Check rspamd logs for the failure reason
+    docker compose -f deploy/docker/docker-compose.yml logs rspamd
+    # Restart both in dependency order
+    docker compose -f deploy/docker/docker-compose.yml restart redis rspamd
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Cannot log in to the admin panel
+
+The admin panel at `/admin` returns 401 or the login fails. The management daemon must be
+running and reachable on port 10222 (localhost only):
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash title="check management daemon"
+    # Check if the management daemon is running
+    systemctl status naust
+    # Check recent logs for errors
+    journalctl -u naust -n 50
+    # Confirm it is listening on port 10222
+    ss -tlnp | grep 10222
+    ```
+
+    If the service is not running, re-run setup:
+
+    ```bash title="reinstall management daemon"
+    # Re-run setup to reinstall and restart the management daemon
+    sudo setup/install.sh
+    ```
+  </Tab>
+  <Tab value="Docker">
+    ```bash title="check and restart management container"
+    # Check if the management container is running
+    docker compose -f deploy/docker/docker-compose.yml ps management
+    # Check recent logs for errors
+    docker compose -f deploy/docker/docker-compose.yml logs management
+    # Restart the management container
+    docker compose -f deploy/docker/docker-compose.yml restart management
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Radicale 226/NAMESPACE error
+
+Radicale fails to start with exit code `226/NAMESPACE`, and CalDAV and CardDAV clients cannot
+connect.
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    This happens on kernels without mount namespace support (some VPS environments). The fix is to write a systemd drop-in that disables the sandboxing directives that require it.
+
+    `boxctl doctor` detects this automatically and offers to apply the fix:
+
+    ```bash title="fix via boxctl doctor"
+    # Open the interactive service dashboard
+    sudo boxctl doctor
+    ```
+
+    Navigate to `Radicale` and select "Fix sandbox (no namespace support)". The drop-in is written to `/etc/systemd/system/radicale.service.d/no-namespace.conf` and Radicale is restarted.
+
+    To apply manually:
+
+    ```bash title="apply namespace fix manually"
+    # Create the systemd override directory
+    sudo mkdir -p /etc/systemd/system/radicale.service.d
+    # Write the drop-in that disables namespace sandboxing
+    sudo tee /etc/systemd/system/radicale.service.d/no-namespace.conf <<'EOF'
+    [Service]
+    PrivateTmp=false
+    ProtectSystem=false
+    BindPaths=
+    ReadWritePaths=
+    EOF
+    # Reload systemd and restart Radicale
+    sudo systemctl daemon-reload
+    sudo systemctl restart radicale
+    ```
+  </Tab>
+  <Tab value="Docker">
+    The `226/NAMESPACE` error is a systemd sandboxing issue and does not apply to Docker deployments. Radicale in Docker runs inside a container without systemd sandbox directives.
+
+    If Radicale is failing in Docker, check the container logs:
+
+    ```bash title="Radicale container logs"
+    # Check Radicale container logs for the actual error
+    docker compose -f deploy/docker/docker-compose.yml logs radicale
+    ```
+  </Tab>
+</Tabs>

@@ -1,0 +1,52 @@
+---
+title: Rav
+description: The default webmail client - a fast, Rust-based interface that runs directly on your box.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Rav is the default webmail client (`WEBMAIL_CLIENT=rav`). It runs as a standalone binary on the box, proxied by nginx at the root path `/`. When you visit `https://mail.example.com/`, you get Rav.
+
+Credentials are your mail username and password - the same ones used for IMAP. Rav authenticates directly to Dovecot over IMAP on `127.0.0.1:143`.
+
+## Data directory
+
+Rav stores per-user data - SQLite databases and full-text search indexes - in `/home/user-data/rav/`. One subdirectory per user. The search index is rebuilt on first login if it is missing.
+
+## Session timeout
+
+Sessions expire after 24 hours of inactivity. There is no "remember me" option - this is intentional for a server-side webmail where the session lives on the box, not a cookie in the user's browser that never expires.
+
+## PGP encryption
+
+With `WEBMAIL_PGP=true`, Rav shows a **PGP Keys** tab in Settings and PGP options in the compose
+window. Without it, both are hidden and the PGP API routes return 404 - there is no partial
+availability. PGP here is end-to-end message encryption between senders and recipients; it is a
+separate feature from [encryption at rest](/docs/configuration/encryption-at-rest), which
+protects mail already stored on the box.
+
+From **Settings > PGP Keys**, a user can generate a new key (email and a passphrase of at least
+8 characters, confirmed twice) or import an existing armored private key with its passphrase.
+The private key is stored server-side encrypted with that passphrase - Rav never sees the
+plaintext private key.
+
+<Callout type="warn">
+Generating a key does not prompt for a backup. The only export option downloads the public key,
+not the private key. If a user forgets their PGP passphrase, they lose the ability to decrypt
+messages under that key - there is no recovery path. Tell users to save their passphrase
+somewhere durable before they rely on a generated key.
+</Callout>
+
+## Switching to a different webmail client
+
+Use `boxctl doctor` to switch interactively. It backs up Rav's data directory before making any changes:
+
+```bash
+sudo boxctl doctor
+```
+
+Navigate to **Webmail** and choose a different client. Valid options: `rav`, `roundcube`, `snappymail`, `cypht`, `none`.
+
+<Callout type="info">
+Having trouble with Rav - blank page, login failures, empty search, or DAV sync? See [Webmail troubleshooting](/docs/troubleshooting/webmail).
+</Callout>

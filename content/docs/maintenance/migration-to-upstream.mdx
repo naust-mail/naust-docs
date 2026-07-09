@@ -1,0 +1,426 @@
+---
+title: Migrating back to upstream Mail-in-a-Box
+description: What transfers cleanly, what does not, and how to move your mail data to an upstream MIAB install.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+This fork diverges significantly from upstream Mail-in-a-Box. There is no in-place migration - you need to set up a fresh upstream install and copy data across. This page tells you exactly what transfers cleanly, what does not, and what steps to follow.
+
+<Callout type="warn">
+Do this migration by running both servers in parallel. Do not shut down this fork until you have verified mail is flowing on the new upstream box. switching DNS is the last step, not the first.
+</Callout>
+
+## Terminology
+* **Fork server**: Your existing server running this version of Mail-in-a-Box.
+* **Upstream server**: The new generic Mail-in-a-Box server you are migrating to.
+
+## What transfers and what does not
+
+| Status | What | Notes |
+|:------:|:-----|-------|
+| ✅ | Email (all mailboxes) | Copied with rsync - no conversion needed |
+| ✅ | User accounts and aliases | Same database schema; path differs (handled in step 3) |
+| ✅ | DKIM signing keys | Same file path on both servers; DKIM DNS record does not change |
+| ✅ | TLS certificates | Can be copied, or Let's Encrypt will re-issue automatically once DNS points at the new server |
+| ✅ | Backups (duplicity) | Upstream can read your existing duplicity backup history |
+| ✅ | Two-factor authentication (TOTP) | Same schema; test logins before cutting over DNS |
+| ⚠️ | Contacts and calendars (CalDAV/CardDAV) | Export script produces standard vCard/iCal files you import into Nextcloud (step 5) |
+| ⚠️ | Passkeys | Upstream has no passkey support; affected users need a password set before the switch (step 6) |
+| ❌ | Backups (restic) | Upstream uses duplicity only |
+| ❌ | Spam filter training | This fork uses rspamd; upstream uses SpamAssassin - training data is not portable |
+| ❌ | API tokens | Upstream has no token system; scripts must switch to HTTP Basic Auth |
+
+## Migration steps
+
+<Steps>
+  <Step>
+    ### Back up your server
+
+    Take a full system backup before touching anything. The automated backup in your admin
+    panel only covers mail data and the user database - it does not include system
+    configuration, installed packages, or TLS certificates, and it requires the management
+    daemon to be running to restore. You need a complete system snapshot you can restore
+    independently if the server becomes unreachable mid-migration.
+
+    Use your VPS provider's snapshot feature, a block-level backup tool, or any whole-system backup method you trust. The backup must be restorable without the server being online.
+
+    <Callout type="error">
+    Do NOT store your backup on the same server you are migrating. If the server fails, you will lose both your live data and your backup.
+
+    Do not skip this step. If anything goes wrong during migration - a bad import, a wrong command, a server that stops responding - this is what you recover from.
+    </Callout>
+  </Step>
+
+  <Step>
+    ### Set up a fresh upstream install
+
+    On a new server, follow the [upstream Mail-in-a-Box installation guide](https://mailinabox.email/guide.html). Use the same primary hostname (`mail.example.com`) and the same domain names. Do not create mail users yet.
+
+    Verify setup completes successfully and the admin panel is accessible before proceeding.
+  </Step>
+
+  <Step>
+    ### Copy mailboxes
+
+    Run whichever method fits your network setup. Repeat the same command just before
+    switching DNS to pick up any mail that arrived in the meantime.
+
+    <Callout type="info">
+    rsync and scp connect over SSH (port 22). If your servers have strict firewall rules
+    that only allow inbound mail ports (25, 587, 993, 443), you will need to temporarily
+    open port 22 between the two servers before running any transfer commands.
+    </Callout>
+
+    <Tabs items={['rsync (push)', 'rsync (pull)', 'Manual (no direct connection)']} groupId="mailbox-copy">
+      <Tab value="rsync (push)">
+        Run on the **fork server**. Requires SSH access from the fork to the new box.
+
+        ```bash
+        # Copy mailboxes to the upstream server
+        rsync -az /home/user-data/mail/mailboxes/ newbox:/home/user-data/mail/mailboxes/
+        ```
+
+        Replace `newbox` with the new server's hostname or IP.
+
+        <Callout type="info">
+          If SSH isn't set up between the servers, generate a temporary keypair on the **fork server**:
+
+          ```bash
+          # Generate a key with no passphrase
+          ssh-keygen -t ed25519 -f ~/.ssh/migration_key -N ""
+          # Authorize it on the upstream server (will prompt for root password)
+          ssh-copy-id -i ~/.ssh/migration_key.pub root@newbox
+          # Run rsync using the key
+          rsync -az -e "ssh -i ~/.ssh/migration_key" /home/user-data/mail/mailboxes/ newbox:/home/user-data/mail/mailboxes/
+          ```
+
+          Remove `~/.ssh/migration_key` from both servers after the migration is fully complete (after step 9).
+        </Callout>
+      </Tab>
+      <Tab value="rsync (pull)">
+        Run on the **new upstream server**. Use this if the new box can reach the fork but not the other way around.
+
+        ```bash
+        # Pull mailboxes from the fork server
+        rsync -az forkbox:/home/user-data/mail/mailboxes/ /home/user-data/mail/mailboxes/
+        ```
+
+        Replace `forkbox` with the fork server's hostname or IP.
+
+        <Callout type="info">
+          If SSH isn't set up between the servers, generate a temporary keypair on the **upstream server**:
+
+          ```bash
+          # Generate a key with no passphrase
+          ssh-keygen -t ed25519 -f ~/.ssh/migration_key -N ""
+          # Authorize it on the fork server (will prompt for root password)
+          ssh-copy-id -i ~/.ssh/migration_key.pub root@forkbox
+          # Run rsync using the key
+          rsync -az -e "ssh -i ~/.ssh/migration_key" forkbox:/home/user-data/mail/mailboxes/ /home/user-data/mail/mailboxes/
+          ```
+
+          Remove `~/.ssh/migration_key` from both servers after the migration is fully complete (after step 9).
+        </Callout>
+      </Tab>
+      <Tab value="Manual (no direct connection)">
+        Use this if the two servers cannot reach each other at all - for example if they are on different networks with no direct route between them.
+
+        On the **fork server**, pack all mailboxes into a single compressed file:
+
+        ```bash
+        # Archive all mailboxes
+        tar -czf /tmp/mailboxes.tar.gz -C /home/user-data/mail mailboxes/
+        ```
+
+        Transfer `mailboxes.tar.gz` to the new server using whatever method is available - your local machine, an S3 bucket, a USB drive, or a shared intermediary host. Then on the **new upstream server**, unpack it:
+
+        ```bash
+        # Extract into the mail directory
+        tar -xzf /tmp/mailboxes.tar.gz -C /home/user-data/mail/
+        ```
+
+        You will need to repeat both steps before switching DNS to catch any mail that arrived after the first transfer.
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step>
+    ### Copy the user database
+
+    The database paths differ between the fork and upstream:
+
+    - **Fork:** `/home/user-data/mail/db/users.sqlite`
+    - **Upstream:** `/home/user-data/mail/users.sqlite`
+
+    First, export the tables on the **fork server**:
+
+    ```bash
+    # Export users, aliases, and MFA records to a SQL dump
+    sqlite3 /home/user-data/mail/db/users.sqlite ".dump users" > /tmp/users.sql
+    sqlite3 /home/user-data/mail/db/users.sqlite ".dump aliases" >> /tmp/users.sql
+    sqlite3 /home/user-data/mail/db/users.sqlite ".dump auto_aliases" >> /tmp/users.sql
+    sqlite3 /home/user-data/mail/db/users.sqlite ".dump mfa" >> /tmp/users.sql  # TOTP only; passkeys are stored in webauthn_credentials which is not exported
+    ```
+
+    Then transfer `/tmp/users.sql` to the upstream server:
+
+    <Tabs items={['scp (push)', 'scp (pull)', 'Manual (no direct connection)']} groupId="file-transfer">
+      <Tab value="scp (push)">
+        Run on the **fork server**:
+
+        ```bash
+        # Transfer the dump to the upstream server
+        scp /tmp/users.sql newbox:/tmp/users.sql
+        ```
+      </Tab>
+      <Tab value="scp (pull)">
+        Run on the **upstream server**:
+
+        ```bash
+        # Pull the dump from the fork server
+        scp forkbox:/tmp/users.sql /tmp/users.sql
+        ```
+      </Tab>
+      <Tab value="Manual (no direct connection)">
+        Run on your **local machine**:
+
+        ```bash
+        # Download from the fork server, then upload to the upstream server
+        scp root@forkbox:/tmp/users.sql ./users.sql
+        scp ./users.sql root@newbox:/tmp/users.sql
+        ```
+      </Tab>
+    </Tabs>
+
+    Once the file is on the upstream server, import it:
+
+    ```bash
+    # On the upstream server
+    systemctl stop mailinabox
+    sqlite3 /home/user-data/mail/users.sqlite < /tmp/users.sql
+    systemctl start mailinabox
+    ```
+
+    <Callout type="info">
+    The `.dump` command exports `INSERT` statements. Importing appends to any existing rows. If you created test users during the upstream install, remove them first to avoid conflicts.
+    </Callout>
+
+    <Callout type="warn">
+    If the import fails or the admin panel does not work after restarting, stop and do
+    not continue. You can reset the database to a clean state and retry:
+
+    ```bash
+    # Reset the database and reinitialize it
+    systemctl stop mailinabox
+    rm /home/user-data/mail/users.sqlite
+    systemctl start mailinabox
+    ```
+
+    If that does not resolve it, restore from the full system backup you took in step 1.
+    </Callout>
+  </Step>
+
+  <Step>
+    ### Copy DKIM keys
+
+    The key paths are identical on both servers. Transfer them using whichever method fits your setup:
+
+    <Tabs items={['rsync (push)', 'rsync (pull)', 'Manual (no direct connection)']} groupId="file-transfer">
+      <Tab value="rsync (push)">
+        Run on the **fork server**:
+
+        ```bash
+        # Copy DKIM keys to the upstream server
+        rsync -az /home/user-data/mail/dkim/ newbox:/home/user-data/mail/dkim/
+        ```
+      </Tab>
+      <Tab value="rsync (pull)">
+        Run on the **upstream server**:
+
+        ```bash
+        # Pull DKIM keys from the fork server
+        rsync -az forkbox:/home/user-data/mail/dkim/ /home/user-data/mail/dkim/
+        ```
+      </Tab>
+      <Tab value="Manual (no direct connection)">
+        On the **fork server**, archive the DKIM directory:
+
+        ```bash
+        # Archive the DKIM directory
+        tar -czf /tmp/dkim.tar.gz -C /home/user-data/mail dkim/
+        ```
+
+        Transfer `/tmp/dkim.tar.gz` to the upstream server, then extract it:
+
+        ```bash
+        # Extract on the upstream server
+        tar -xzf /tmp/dkim.tar.gz -C /home/user-data/mail/
+        ```
+      </Tab>
+    </Tabs>
+
+    After transferring, fix ownership on the **upstream server** - upstream uses OpenDKIM rather than rspamd:
+
+    ```bash
+    # OpenDKIM reads the key as the opendkim user, not _rspamd
+    chown -R opendkim:opendkim /home/user-data/mail/dkim
+    chmod go-rwx /home/user-data/mail/dkim
+    ```
+
+    Keeping the same DKIM keys means your `mail._domainkey` DNS record does not need to change.
+  </Step>
+
+  <Step>
+    ### Export contacts and calendars
+
+    Upstream uses Nextcloud for contacts and calendars. The data can be exported as standard vCard and iCal files and then imported into Nextcloud manually.
+
+    Run the export script on the fork server:
+
+    ```bash
+    # Rav webmail (default)
+    sudo python3 /usr/local/share/naust/setup/tools/export_dav.py --output /tmp/dav-export
+
+    # Other webmail (Roundcube, SnappyMail, Cypht)
+    sudo python3 /usr/local/share/naust/setup/tools/export_dav.py --output /tmp/dav-export --storage files
+    ```
+
+    This creates `/tmp/dav-export/<email>/contacts.vcf` and `calendar.ics` for each user that has data. Transfer the export directory to the upstream server:
+
+    <Tabs items={['scp (push)', 'scp (pull)', 'Manual (no direct connection)']} groupId="file-transfer">
+      <Tab value="scp (push)">
+        Run on the **fork server**:
+
+        ```bash
+        # Transfer the export directory to the upstream server
+        scp -r /tmp/dav-export newbox:/tmp/dav-export
+        ```
+      </Tab>
+      <Tab value="scp (pull)">
+        Run on the **upstream server**:
+
+        ```bash
+        # Pull the export directory from the fork server
+        scp -r forkbox:/tmp/dav-export /tmp/dav-export
+        ```
+      </Tab>
+      <Tab value="Manual (no direct connection)">
+        Run on your **local machine**:
+
+        ```bash
+        # Download from the fork server, then upload to the upstream server
+        scp -r root@forkbox:/tmp/dav-export ./dav-export
+        scp -r ./dav-export root@newbox:/tmp/dav-export
+        ```
+      </Tab>
+    </Tabs>
+
+    After switching DNS, each user can import their own files in Nextcloud under **Contacts > Import** and **Calendar > Import**. As the admin you can also do this on their behalf from the Nextcloud admin account.
+
+    <Callout type="info">
+    Users who have never logged into Rav webmail will not have a database - the script will skip them and say so. Only users who have actively used contacts or calendar will have data to export.
+    </Callout>
+  </Step>
+
+  <Step>
+    ### Handle passkey-only users
+
+    Upstream does not support passkeys. Users who only have a passkey and no password cannot log in after migration. Find and fix them before the switch.
+
+    Check which users have passkeys registered across all accounts at once:
+
+    ```bash
+    # List all users who have at least one passkey registered
+    sqlite3 /home/user-data/mail/db/users.sqlite \
+      "SELECT u.email FROM users u JOIN webauthn_credentials w ON w.user_id = u.id GROUP BY u.email;"
+    ```
+
+    For any user whose only login method is a passkey, remove all MFA and set a temporary password so they can still log in:
+
+    ```bash
+    # Remove all MFA (including passkeys) for the user
+    sudo /usr/local/lib/naust/management/core/cli.py user mfa disable user@example.com
+
+    # Set a temporary password they can change after migration
+    sudo /usr/local/lib/naust/management/core/cli.py user password user@example.com
+    ```
+
+    These users can set a new password after migration via the upstream admin panel or by contacting you.
+  </Step>
+
+  <Step>
+    ### Verify on the new server
+
+    Before touching DNS:
+
+    - Confirm all users and aliases appear in the upstream admin panel
+    - Send a test email from the new box and verify `dkim=pass` in the received headers ([how to do this](#testing-mail-flow))
+    - Work through any issues on upstream's Status Checks page
+
+    DNS warnings on the new box are expected - your domain still points at the old server.
+  </Step>
+
+  <Step>
+    ### Switch DNS to the new server
+
+    <Callout type="info">
+    Lower your DNS TTLs to 5 minutes (300 seconds) at least 24 hours before switching.
+    With a default 24-hour TTL, some senders will keep delivering to the old server for
+    up to a day after you update your records.
+    </Callout>
+
+    Before updating DNS, run the mailbox sync from step 3 one final time to catch any
+    mail that arrived since your last sync:
+
+    ```bash
+    # Final sync - run this before changing any DNS records
+    rsync -az /home/user-data/mail/mailboxes/ newbox:/home/user-data/mail/mailboxes/
+    ```
+
+    Then update your domain's MX and A records to point at the new server. If you used
+    self-hosted DNS (`DNS_MODE=self`), also update your NS and glue records at your
+    registrar - note that NS record changes can take 24-48 hours to propagate at most
+    registrars.
+
+    Keep the fork running until propagation is complete and inbound mail is confirmed
+    arriving on the new server.
+  </Step>
+</Steps>
+
+## Testing mail flow
+
+To send a test email from the new server before DNS is switched, use `swaks` from the
+command line:
+
+```bash
+# Send a test email via the new server's SMTP directly
+swaks --to you@gmail.com --from admin@yourdomain.com \
+  --server localhost --auth LOGIN \
+  --auth-user admin@yourdomain.com --auth-password yourpassword
+```
+
+To check DKIM signing worked, open the received email in **Gmail** and click the three-dot
+menu > **Show original**. Look for a line like:
+
+```text
+dkim=pass header.i=@yourdomain.com
+```
+
+In other mail clients, look for **View source** or **Show raw message** - the DKIM result
+appears near the top of the headers under `Authentication-Results`.
+
+## After migration
+
+**CalDAV/CardDAV clients** - import the `.vcf` and `.ics` files from step 6 into Nextcloud, then update client URLs and credentials to point at the new box.
+
+**API token scripts** - upstream has no token system; switch to HTTP Basic Auth using the same admin credentials.
+
+**Backups** - configure a new backup destination in the upstream admin panel. If you used duplicity and want to keep your existing backup history readable, copy the encryption key from the fork to the upstream server first - without it, upstream cannot decrypt the old backups:
+
+```bash
+# Copy the backup encryption key from the fork server to upstream
+scp root@forkbox:/home/user-data/backup/secret_key.txt /home/user-data/backup/secret_key.txt
+```

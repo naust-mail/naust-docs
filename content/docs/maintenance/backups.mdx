@@ -1,0 +1,352 @@
+---
+title: Configuring backups
+description: How to configure backup destinations, trigger manual backups, and verify restores.
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+
+Naust backs up everything in `/home/user-data` - mailboxes, user databases, TLS certificates, and calendar/contacts data. Backups are encrypted with a key stored in `/home/user-data/backup/secret_key.txt`.
+
+<Callout type="warn">
+**Save your encryption key before you need it.** The key file lives inside `/home/user-data`, which is included in the backup - but to open a backup on a fresh machine you need the key first. This is a circular dependency: no key, no backup. The admin panel never prompts you to save it externally.
+
+Copy it somewhere safe (a password manager, a separate encrypted drive) as soon as backups are working:
+
+```bash
+cat /home/user-data/backup/secret_key.txt
+```
+
+If the server is destroyed and you have not saved this key, your backup history is permanently unreadable.
+</Callout>
+
+## Choosing a backup tool
+
+Two backup backends are supported:
+
+| Tool | Default for | Notes |
+|------|------------|-------|
+| **restic** | New installs | Deduplicating, faster, all snapshots are independently restorable |
+| **duplicity** | Existing installs (if previously configured) | GPG-encrypted archives with incremental backups |
+
+You choose the tool during initial setup. The wizard defaults to restic for new installs. Existing installs that predate this option default to duplicity if `DEFAULT_BACKUP_TOOL` was not set.
+
+<Callout type="warn">
+Switching backup tools after your box is running starts a brand-new, empty backup history under the new tool. Existing backups are left on disk but are no longer managed. Nothing migrates automatically.
+</Callout>
+
+## Where backups are stored
+
+By default, backups go to a local directory inside `/home/user-data`:
+
+- restic repository: `/home/user-data/backup/restic-repo/`
+- duplicity archives: `/home/user-data/backup/encrypted/`
+
+Local backups protect against data corruption but not against the server itself failing or being destroyed. For real protection, configure a remote destination.
+
+## Configuring a backup destination
+
+Backup configuration is stored in `/home/user-data/backup/custom.yaml`. The easiest way to change it is through the admin panel at `/admin` under System > Backups. You can also edit the YAML file directly.
+
+The available target types are below.
+
+### Local (default)
+
+```yaml
+target: local
+min_age_in_days: 3
+```
+
+Backs up to `/home/user-data/backup/encrypted/` (duplicity) or `/home/user-data/backup/restic-repo/` (restic). No credentials needed.
+
+Setting `target: off` disables backups entirely.
+
+### S3-compatible
+
+```yaml
+target: s3://[region@]hostname/bucket/path
+target_user: ACCESS_KEY_ID
+target_pass: SECRET_ACCESS_KEY
+min_age_in_days: 3
+```
+
+The optional `region@` prefix in the hostname sets the AWS region. For AWS S3:
+
+```
+s3://us-east-1@s3.amazonaws.com/my-bucket/naust
+```
+
+For S3-compatible providers (Backblaze B2 S3 API, MinIO, etc.), use their endpoint hostname instead of `s3.amazonaws.com`.
+
+### rsync / SFTP
+
+```yaml
+target: rsync://user@hostname[:port]/path
+min_age_in_days: 3
+```
+
+Uses SSH key authentication. The box generates an SSH key pair at `/root/.ssh/id_rsa_naust`. Add the public key (`id_rsa_naust.pub`) to the remote server's `authorized_keys` before enabling this target.
+
+### Backblaze B2
+
+```yaml
+target: b2://keyid:applicationkey@bucket-name
+min_age_in_days: 3
+```
+
+URL-encode the application key if it contains special characters.
+
+---
+
+## Retention
+
+The `min_age_in_days` key controls how long backups are kept. The default is `3` days. Backups older than this are pruned automatically after each successful backup run.
+
+For restic, pruning runs `restic forget --keep-within Nd --prune` immediately after every backup. If pruning fails (for example, due to a stale lock from a crashed run), it retries once after unlocking the repository. If it still fails, the backup itself is not marked as failed, but you will receive an email alert.
+
+<Callout type="warn">
+Do not ignore prune failure emails. When prune keeps failing, snapshots accumulate indefinitely. When the disk fills, Postfix starts rejecting all inbound mail with 451 errors - and the failure email goes to the same box that is now full.
+</Callout>
+
+If Postfix itself is what's broken, the alert email falls back to being written directly into
+the admin's mailbox on disk instead of being silently lost, so a backup failure notification
+still reaches you even when outbound mail delivery is the thing failing.
+
+---
+
+## Common status errors
+
+Checking backup status (admin panel, or `--status` below) surfaces specific causes instead of a
+generic failure:
+
+| Message | Meaning |
+|---------|---------|
+| `restic is not installed - check that BACKUP_TOOL=restic is set...` | The restic binary is missing. Re-run setup, or confirm `BACKUP_TOOL` matches what's actually installed. |
+| `restic repository is locked by another process - run 'restic unlock' to clear it` | A previous restic run crashed mid-operation and left a stale lock. |
+| `restic repository password is wrong - secret_key.txt may have changed...` | The encryption key on disk doesn't match the one the repository was created with - see [The encryption key](#the-encryption-key). |
+| `duplicity is not installed...` | The duplicity binary is missing. Re-run setup, or confirm `BACKUP_TOOL` matches what's actually installed. |
+
+---
+
+## Triggering a manual backup
+
+Backups normally run daily via a cron job. To trigger one immediately:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash title="run backup now"
+    sudo python3 management/services/backup
+    ```
+
+    To force a full backup (duplicity only - restic has no full/incremental distinction):
+
+    ```bash title="force full backup (duplicity only)"
+    sudo python3 management/services/backup --full
+    ```
+  </Tab>
+  <Tab value="Docker">
+    ```bash title="run backup now"
+    docker compose -f deploy/docker/docker-compose.yml exec management \
+      python3 management/services/backup
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Verifying backups
+
+### Automatic post-backup check
+
+After every backup run, the system automatically performs a lightweight integrity check and emails you if anything looks wrong:
+
+- **restic** - runs `restic check`, which verifies the repository index and pack file headers without downloading your actual data. Fast and essentially free even on S3 or B2.
+- **duplicity** - runs `duplicity collection-status`, which confirms the backup chain is intact and all required volumes are present.
+
+A failure email means the repository metadata is damaged. Do not ignore it - see [what to do after a check failure](#what-to-do-after-a-check-failure) below.
+
+### Manual deep verify
+
+The automatic check confirms structure but does not re-read every byte of your data. For a full data verification:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash title="deep verify (downloads all data)"
+    sudo python3 management/services/backup --verify
+    ```
+
+    For restic this runs `restic check --read-data`, downloading and verifying every data blob - slower and **will incur egress costs on remote targets**. For duplicity it runs `duplicity verify --compare-data`, which decrypts and compares the backup against the live filesystem. Run these occasionally, not daily; the automatic post-backup check covers structure without the cost.
+  </Tab>
+  <Tab value="Docker">
+    ```bash title="deep verify (downloads all data)"
+    docker compose -f deploy/docker/docker-compose.yml exec management \
+      python3 management/services/backup --verify
+    ```
+  </Tab>
+</Tabs>
+
+### What to do after a check failure
+
+If you receive an integrity check failure email:
+
+<Steps>
+  <Step>
+    ### Do not delete anything yet
+
+    The repository may be partially recoverable. Deleting anything before you understand the scope of damage makes recovery impossible.
+  </Step>
+  <Step>
+    ### Run the manual deep verify
+
+    Run the deep verify described above to understand the scope of the damage. For restic this downloads and verifies every data blob. For duplicity it decrypts and compares against the live filesystem.
+  </Step>
+  <Step>
+    ### Attempt repair (restic only)
+
+    For restic, run `restic check --read-data` to identify which packs are affected, then `restic rebuild-index` if only the index is corrupted. This can recover from index corruption without losing backup data.
+  </Step>
+  <Step>
+    ### Rotate to a fresh destination if unrecoverable
+
+    If the repository is unrecoverable, configure a new backup destination and start fresh. The old data is gone. This is why the encryption key must be stored separately and why periodic test restores matter - by the time you need a restore, it is too late to find out the backup was broken.
+  </Step>
+</Steps>
+
+### Test restores
+
+**A backup you have never restored from is a backup you cannot trust.** The only way to know a backup is usable is to restore it and check the result. Do this before you need it:
+
+```bash title="test restore to a temporary directory"
+# Restore the latest snapshot to a temporary directory and spot-check a few files
+sudo python3 -c "
+import sys; sys.path.insert(0, 'management')
+from services.backup.actions import restore_backup
+restore_backup('latest', '/tmp/restore-test')
+"
+ls /tmp/restore-test/mail/  # check mailboxes are present
+rm -rf /tmp/restore-test    # clean up
+```
+
+For duplicity, use `--duplicity-command` to get the base command and append `restore --time 1D /tmp/restore-test` to restore yesterday's backup.
+
+A good schedule is one test restore per quarter, or any time you change the backup destination or encryption key.
+
+To see a list of available snapshots:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash title="list available snapshots"
+    sudo python3 management/services/backup --status
+    ```
+  </Tab>
+  <Tab value="Docker">
+    ```bash title="list available snapshots"
+    docker compose -f deploy/docker/docker-compose.yml exec management \
+      python3 management/services/backup --status
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Restoring from a backup
+
+<Callout type="warn">
+A restore overwrites files at the target directory. Test restores to a separate location first.
+</Callout>
+
+The restore process depends on which backend you are using.
+
+### restic
+
+List available snapshots and find the snapshot ID you want to restore:
+
+```bash title="list snapshots"
+sudo python3 management/services/backup --status
+```
+
+Restore a snapshot to a target directory:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash title="restore restic snapshot"
+    sudo python3 -c "
+    import sys; sys.path.insert(0, 'management')
+    from services.backup.actions import restore_backup
+    restore_backup('<snapshot-id>', '/tmp/restore-test')
+    "
+    ```
+
+    Replace `<snapshot-id>` with the short ID shown by `--status` (for example `a1b2c3d4`).
+  </Tab>
+  <Tab value="Docker">
+    ```bash title="restore restic snapshot"
+    docker compose -f deploy/docker/docker-compose.yml exec management \
+      python3 -c "
+    import sys; sys.path.insert(0, 'management')
+    from services.backup.actions import restore_backup
+    restore_backup('<snapshot-id>', '/tmp/restore-test')
+    "
+    ```
+  </Tab>
+</Tabs>
+
+### duplicity
+
+Get the environment variables and base command for running duplicity directly:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash title="get duplicity base command"
+    sudo python3 management/services/backup --duplicity-command
+    ```
+
+    This prints the `export` lines and the base `duplicity` command. Append your own duplicity subcommand (e.g. `restore --time 3D /tmp/restore-test`) to perform the operation.
+  </Tab>
+  <Tab value="Docker">
+    ```bash title="get duplicity base command"
+    docker compose -f deploy/docker/docker-compose.yml exec management \
+      python3 management/services/backup --duplicity-command
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## The encryption key
+
+Both backends use the same key file at `/home/user-data/backup/secret_key.txt`. This file is generated automatically on first use. Losing it makes all existing backups permanently unreadable.
+
+Back up this file separately, away from the server, as soon as backups are working. Storing it alongside the backups themselves defeats the purpose of encryption.
+
+---
+
+## Advanced configuration
+
+These options are not exposed in the admin panel and are intended for unusual deployments. Edit `/home/user-data/backup/custom.yaml` directly.
+
+### Integrity check timeout
+
+After each backup, the system runs a lightweight integrity check (`restic check` or `duplicity collection-status`) and emails you if it finds a problem. The check has a default timeout of 10 minutes, which is generous for any normal installation.
+
+If you have an unusually large repository and the check is timing out, increase the limit:
+
+```yaml
+check_timeout_seconds: 1800  # 30 minutes
+```
+
+The check only verifies index and metadata integrity - it does not download your actual backup data, so it should be fast even on remote targets. If it is consistently timing out, investigate whether your repository has grown unusually large or your network connection to the backup target is degraded.
+
+To disable the post-backup integrity check entirely, use the toggle in the admin panel under System > Backups.
+
+---
+
+## Pre- and post-backup scripts
+
+You can run custom scripts around each backup by placing executables at:
+
+- `/home/user-data/backup/before-backup` - runs before the backup
+- `/home/user-data/backup/after-backup` - runs after the backup
+
+Both scripts run as the storage user (not root) and receive the backup target URL as the first argument.

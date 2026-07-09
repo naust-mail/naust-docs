@@ -1,0 +1,146 @@
+---
+title: SMTP Relay
+description: Route outbound mail through a third-party provider like SendGrid, SES, or Mailgun instead of delivering directly on port 25.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+
+By default, Naust delivers outbound mail directly to recipient servers on port 25.
+A relay is an alternative: your server submits outbound mail to a third-party provider
+(SendGrid, Amazon SES, Mailgun, etc.) on port 587, and they handle the final delivery
+under their IP addresses.
+
+## When to use a relay
+
+| Situation | Why a relay helps |
+|-----------|------------------|
+| Port 25 is blocked | Many cloud providers and all residential ISPs block outbound port 25. A relay routes through port 587, which is almost never blocked. |
+| Poor IP reputation | Shared VPS IPs and newly allocated addresses start at a deliverability disadvantage. Established relay providers have maintained high-reputation IP pools. |
+| You want delivery analytics | Relay providers offer per-message delivery status and logs that your own box cannot provide. |
+
+<Callout type="warn">
+Using a relay ties your deliverability to the relay provider's sending pools. If other
+customers on the same pool send spam, your deliverability can be affected even when your
+own mail is clean.
+</Callout>
+
+## What changes when you use a relay
+
+- All outbound mail goes to the relay's SMTP host on port 587 with STARTTLS.
+- DANE verification is disabled for outbound connections (DANE only applies to direct port 25 delivery).
+- The relay's servers are added to your SPF record - see [SPF and DNS](#spf-and-dns) below.
+- DKIM signing still happens on your box. The relay passes it through unchanged.
+
+## Configuring a relay
+
+The relay is configured in the admin panel under **Mail > Outbound Relay**.
+
+<Steps>
+  <Step>
+    ### Choose your provider
+
+    The provider dropdown includes presets for common services. Selecting a known provider
+    fills in the SMTP host, port, and SPF include automatically.
+
+    Supported presets: Amazon SES, Brevo, Mailgun, Mailjet, Postmark, Resend, SendGrid, SMTP2GO.
+
+    If your provider is not listed, choose **Custom relay** and enter the host and port
+    manually. To stop using a relay entirely, select **Direct delivery (no relay)**.
+  </Step>
+  <Step>
+    ### Enter credentials
+
+    Each provider issues credentials differently:
+
+    | Provider | Username | Password |
+    |----------|----------|----------|
+    | Amazon SES | SMTP username from SES console (not your AWS access key) | SMTP password from SES console |
+    | SendGrid | `apikey` (literal) | Your SendGrid API key |
+    | Resend | `resend` (literal) | Your Resend API key |
+    | Mailgun | SMTP login from Mailgun dashboard | SMTP password |
+    | Postmark | Postmark server API token | Postmark server API token |
+    | Brevo | Your Brevo login email | SMTP key from Brevo settings |
+    | Mailjet | Mailjet API key | Mailjet secret key |
+    | SMTP2GO | Your SMTP2GO username | Your SMTP2GO password |
+
+    The password field is write-only. If a relay is already configured and you leave the
+    password blank when saving, the existing password is kept. Enter a new value only
+    when rotating credentials.
+  </Step>
+  <Step>
+    ### Test the connection
+
+    Click **Test Connection** before saving. This opens a STARTTLS connection to the relay
+    host and port and attempts authentication. It does not send any mail and does not save
+    anything.
+
+    If authentication fails, the error shows exactly what the relay server returned -
+    `Authentication failed` means wrong credentials; `Connection failed` means wrong host
+    or port, or a firewall.
+  </Step>
+  <Step>
+    ### Save
+
+    Click **Save Configuration**. Changes are applied to Postfix immediately and a DNS
+    update runs to add the relay's SPF include to your zone.
+  </Step>
+  <Step>
+    ### Send a test email
+
+    Click **Send Test Email**. This submits a real message through Postfix so it routes
+    through the relay and is delivered to your admin email address. Check your inbox -
+    if the test does not arrive, check your relay provider's dashboard for delivery status
+    or rejection reasons.
+
+    <Callout type="info">
+    The connection test checks authentication only. A passing connection test does not
+    guarantee delivery - the relay may still reject your sender domain, enforce IP
+    whitelisting, or have account-level restrictions. The send test catches these.
+    </Callout>
+  </Step>
+</Steps>
+
+## SPF and DNS
+
+When you use a relay, you need to authorise its outbound IP addresses in your SPF record.
+Without this, mail sent via the relay may fail SPF checks at recipients.
+
+The **SPF include** field in the relay configuration handles this automatically for
+self-hosted DNS (`DNS_MODE=self`). For external DNS (`DNS_MODE=external`), the updated
+SPF record is shown in **DNS > External DNS** - you need to copy it to your provider
+manually after any relay change.
+
+| Provider | SPF include |
+|----------|-------------|
+| Amazon SES | `amazonses.com` |
+| SendGrid | `sendgrid.net` |
+| Mailgun | `mailgun.org` |
+| Mailjet | `spf.mailjet.com` |
+| Postmark | `spf.mtasv.net` |
+| Resend | `spf.resend.com` |
+| Brevo | `spf.sendinblue.com` |
+| SMTP2GO | `spf.smtp2go.com` |
+
+For a custom relay, check your provider's documentation for their SPF include value.
+
+## Disabling the relay
+
+Open the relay configuration sheet, select **Direct delivery (no relay)**, and click
+**Disable Relay**. Postfix switches back to direct port 25 delivery immediately. The
+SPF include is removed from your DNS zone automatically.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---------|-------------|-----|
+| "Authentication failed" in connection test | Wrong credentials | Check the username format - SendGrid requires the literal `apikey`, not your email. Generate fresh credentials at the provider and retry. |
+| "Connection refused" in connection test | Wrong host/port or outbound port 587 blocked | Verify host and port against your provider's docs. Check your VPS provider's network firewall rules. |
+| Connection test passes, send test does not arrive | Relay accepting the connection but rejecting your sender domain or account config | Check your relay provider's dashboard for events. See provider-specific notes below. |
+| Mail arrives at relay but lands in spam | SPF include missing from your DNS | Confirm the SPF include is set and DNS has propagated. Check with `dig TXT yourdomain.com`. |
+
+When the connection test passes but the send test does not arrive, the cause is usually
+provider-side:
+- **Amazon SES** - your sender domain or email address is not verified in the SES console
+- **Mailgun** - your sender domain is not added and verified in your Mailgun account
+- **Postmark** - your server is in sandbox mode (sandbox only delivers to verified addresses)

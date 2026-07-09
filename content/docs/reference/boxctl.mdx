@@ -1,0 +1,163 @@
+---
+title: boxctl CLI reference
+description: Complete reference for python3 setup/boxctl - subcommands, flags, and behaviour.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+`boxctl` is the management CLI for Naust. You invoke it from the root of the repo:
+
+```bash
+python3 setup/boxctl [subcommand] [flags]
+```
+
+An interactive terminal is required. If stdin is not a TTY, boxctl exits immediately.
+
+---
+
+## Interactive landing screen
+
+Running `python3 setup/boxctl` with no subcommand opens an interactive menu with three options:
+
+| Option | What it does |
+|--------|-------------|
+| Docker | Launches the Docker setup wizard (same as `boxctl docker`) |
+| Bare metal | Prints the bare-metal installer command (`sudo setup/install.sh`) and exits |
+| Manage services | Launches the service health dashboard (same as `boxctl doctor`) |
+
+Use arrow keys to navigate, Enter to select, Ctrl+C or Esc to quit.
+
+---
+
+## boxctl docker
+
+```bash
+python3 setup/boxctl docker [--env PATH]
+```
+
+Interactive wizard that configures a Docker Compose deployment. It walks through each setting, writes a `.env` file, and prints the exact `docker compose` command to run.
+
+**Flags:**
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--env PATH` | `deploy/docker/.env` | Path to write the generated `.env` file |
+
+**Wizard steps (in order):**
+
+| Setting | Key written to .env | Notes |
+|---------|---------------------|-------|
+| Hostname | `PRIMARY_HOSTNAME` | Must have an A record pointing to this server |
+| IPv4 | `PUBLIC_IP` | Your hosting provider's assigned public address |
+| IPv6 | `PUBLIC_IPV6` | Optional. Leave blank if your provider does not assign one |
+| DNS mode | `DNS_MODE` | `self` - this box is the authoritative nameserver; `external` - DNS managed via Cloudflare, Route53, etc. |
+| Webmail | `WEBMAIL_CLIENT` | `rav` (Rav, adds the `rav` profile) or `none` |
+| FileBrowser | `ENABLE_FILEBROWSER` | `true` adds the `filebrowser` profile |
+| Radicale | `ENABLE_RADICALE` | `true` adds the `radicale` profile |
+| Monitoring | (wizard-only, not written) | `true` adds the `monitoring` profile |
+| Backup tool | `BACKUP_TOOL` | `restic` (default for new installs) or `duplicity` |
+| Port profile | (wizard-only, not written) | `dev` - safe local ports (no root required); `prod` - standard ports (80, 443, 25, 53) |
+
+Keys prefixed with `_` in the source are wizard-internal and are not written to `.env`. The `DOVECOT_IMAP_BIND` key is always set to `0.0.0.0` in the generated `.env` file because the webmail container cannot reach the mail container's loopback address.
+
+**Re-running the wizard:**
+
+Running `boxctl docker` on an existing `.env` pre-populates every step with the current values. Custom keys you have added manually to the file are preserved.
+
+**Output:**
+
+After completing the wizard, boxctl prints the full `docker compose` command including the correct `--profile` flags for the services you enabled. Copy and run that command to start the stack.
+
+---
+
+## boxctl update
+
+```bash
+sudo boxctl update
+```
+
+Fetches the latest release from GitHub, downloads the tarball, extracts it to a
+temporary directory, and runs `setup/install.sh` from the new version. Your existing
+`/etc/naust.conf` is read by setup as usual - no settings are lost.
+
+If you are already on the latest version, you are prompted to re-run setup anyway
+or exit.
+
+<Callout type="warn">
+`boxctl update` is a bare-metal-only command. Running it inside a Docker container
+exits immediately with an error. Docker deployments update by pulling new images and
+restarting the stack.
+</Callout>
+
+Requires root (`sudo`).
+
+---
+
+## boxctl doctor
+
+```bash
+sudo python3 setup/boxctl doctor [--check]
+```
+
+Service health dashboard for a running bare-metal box.
+
+<Callout type="warn">
+`boxctl doctor` is a bare-metal-only tool. It reads systemd unit state and `/etc/naust.conf`, neither of which exist inside a Docker container. Running it inside a Docker container exits immediately with an error.
+</Callout>
+
+Requires root (`sudo`). If `/etc/naust.conf` does not exist, doctor exits with an error telling you to run `sudo setup/install.sh` first.
+
+**Services checked:**
+
+| Service | What is checked |
+|---------|----------------|
+| nginx | systemd active, HTTPS port 443 responding |
+| Mail | Postfix active, Dovecot active, ports 25/SMTP, 587/submission, and 993/IMAPS responding; warns if deferred queue exceeds 50 messages |
+| Spam | rspamd or spampd active (based on `SPAM_FILTER`), milter port responding, Redis active (rspamd only) |
+| DNS | NSD active, `nsd-control status` succeeds |
+| Unbound | systemd active, port 53 responding |
+| Certificates | Certificate expiry read from `/home/user-data/ssl/ssl_certificate.pem` |
+| Webmail | rav active on port 3001, or PHP-FPM active (Roundcube/SnappyMail/Cypht) |
+| Radicale | systemd active, port 5232 responding (if `ENABLE_RADICALE=true`) |
+| FileBrowser | systemd active, port 8080 responding (if `ENABLE_FILEBROWSER=true`) |
+| ClamAV | systemd active, socket `/run/clamav/clamd.ctl` exists (if `ENABLE_CLAMAV=true`) |
+| Monitoring | Depends on `MONITORING_TOOL`: Beszel checks hub and agent are active and port 8090 responds; Netdata checks the service is active and port 19999 responds; Munin checks munin-node responds on port 4949. Off if `MONITORING_TOOL=none`. |
+
+**Status indicators:**
+
+| Icon | Meaning |
+|------|---------|
+| `✓` (green) | Service is running and healthy |
+| `!` (yellow) | Warning - running but something is degraded (e.g. a dependent service is down) |
+| `✗` (red) | Error - service is not running or a required port is not responding |
+| `-` (grey) | Off - service is disabled or not installed |
+
+**Interactive mode (default):**
+
+Navigate with arrow keys. Press Enter on any service to open a detail view with available actions:
+
+- **Recheck status** - re-run the health check for that service
+- **Reinstall** - re-run setup for that service
+- **Reinstall (force)** - re-run setup for that service, bypassing stamp-file checks
+- **Switch to ...** - swap to a different implementation (spam filter, webmail client, monitoring tool)
+- **Enable / Disable** - toggle an optional service (Radicale, FileBrowser, ClamAV)
+
+When switching services, doctor backs up data to `/home/user-data/backups/doctor/` before making any changes, and shows a confirmation screen.
+
+Press Esc to go back, Ctrl+C to quit.
+
+**Non-interactive mode (`--check`):**
+
+```bash
+sudo python3 setup/boxctl doctor --check
+```
+
+Prints a status table for all services and exits immediately. No interactive UI.
+
+**Exit codes:**
+
+| Code | Meaning |
+|------|---------|
+| `0` | All services are healthy (OK or OFF) |
+| `1` | One or more services are in WARN or ERR state |
+| `2` | `/etc/naust.conf` not found (only in `--check` mode) |

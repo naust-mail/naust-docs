@@ -1,0 +1,40 @@
+---
+title: TLS certificate errors
+description: Fix browser certificate warnings and mail client validation failures.
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Your browser shows a certificate warning, or mail clients report a certificate validation
+failure. Check the certificate's expiry first:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash
+    # Print the certificate expiry date
+    openssl x509 -in /home/user-data/ssl/ssl_certificate.pem -noout -enddate
+    ```
+
+    `boxctl doctor` also shows certificate expiry and flags certificates expiring within 30 days.
+
+    To force renewal, use the admin panel at **System > TLS Certificates** - this goes through the management daemon which handles certificate provisioning correctly. Do not run `certbot renew` directly; the box manages certificates through its own tooling and running certbot standalone can leave things in an inconsistent state.
+
+    If renewal keeps failing, the most common cause is port 80 being blocked. Check your VPS firewall or cloud security group - UFW may be open but an upstream firewall rule can still block it. The renewal cron job logs to `/var/log/syslog`.
+  </Tab>
+  <Tab value="Docker">
+    ```bash
+    # Print the certificate expiry date from inside the nginx container
+    docker compose -f deploy/docker/docker-compose.yml exec nginx \
+      openssl x509 -in /home/user-data/ssl/ssl_certificate.pem -noout -enddate
+    ```
+
+    To force renewal, use the admin panel at **System > TLS Certificates**.
+
+    If renewal keeps failing, check that port 80 is reachable from the internet. The nginx container must be able to serve the Let's Encrypt HTTP challenge on port 80 - check your `PORT_HTTP` setting in `deploy/docker/.env` and any upstream firewall rules at your hosting provider.
+  </Tab>
+</Tabs>
+
+<Callout type="info">
+On first run, the Docker stack uses a self-signed certificate. Your browser will warn you - this is expected. Accept the exception, log in, and use **System > TLS Certificates** to provision a Let's Encrypt certificate. Once issued, the warning goes away.
+</Callout>

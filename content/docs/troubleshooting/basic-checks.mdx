@@ -1,0 +1,93 @@
+---
+title: Basic Troubleshooting
+description: How to find what is wrong and where to look first.
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+## Start here: check service health
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash
+    # Interactive service health dashboard - navigate with arrow keys
+    sudo boxctl doctor
+    ```
+
+    Run as root. Requires `/etc/naust.conf` to exist (i.e. setup has completed at
+    least once). Shows every service status at a glance and lets you fix or swap services
+    interactively.
+
+    For non-interactive use in scripts or monitoring:
+
+    ```bash
+    # Non-interactive check - exits 1 if any service is degraded
+    sudo boxctl doctor --check
+    ```
+
+    Prints a status table and exits with code 1 if any service is degraded.
+  </Tab>
+  <Tab value="Docker">
+    `boxctl doctor` does not run inside Docker - it reads systemd unit state and
+    `/etc/naust.conf`, neither of which exist in the Docker environment.
+
+    Check container health at the infrastructure level:
+
+    ```bash
+    # Show health status of all containers
+    docker compose -f deploy/docker/docker-compose.yml ps
+    ```
+
+    Check application-level health in the admin panel at **System > Status Checks** -
+    this shows service health, DNS record status, certificate expiry, and configuration
+    issues.
+  </Tab>
+</Tabs>
+
+## Checking logs
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    | Service | Command |
+    |---------|---------|
+    | Postfix | `journalctl -u postfix -n 100` |
+    | Dovecot | `journalctl -u dovecot -n 100` |
+    | rspamd | `journalctl -u rspamd -n 100` |
+    | nginx | `journalctl -u nginx -n 100` |
+    | Management daemon | `journalctl -u naust -n 100` |
+    | Rav webmail | `journalctl -u rav -n 100` |
+    | Radicale | `journalctl -u radicale -n 100` |
+    | FileBrowser | `journalctl -u filebrowser -n 100` |
+    | NSD | `journalctl -u nsd -n 100` |
+
+    For PHP-based webmail (Roundcube, SnappyMail, Cypht) - the service name depends on the PHP version Ubuntu resolved:
+
+    ```bash
+    # Log for PHP-FPM (service name varies by PHP version)
+    journalctl -u "php$(php -r 'echo PHP_MAJOR_VERSION,".",PHP_MINOR_VERSION;')-fpm" -n 100
+    ```
+  </Tab>
+  <Tab value="Docker">
+    | Container | Command |
+    |-----------|---------|
+    | Mail (Postfix + Dovecot) | `docker compose -f deploy/docker/docker-compose.yml logs -f mail` |
+    | rspamd | `docker compose -f deploy/docker/docker-compose.yml logs -f rspamd` |
+    | nginx | `docker compose -f deploy/docker/docker-compose.yml logs -f nginx` |
+    | Management | `docker compose -f deploy/docker/docker-compose.yml logs -f management` |
+    | Webmail (Rav) | `docker compose -f deploy/docker/docker-compose.yml logs -f webmail` |
+    | DNS | `docker compose -f deploy/docker/docker-compose.yml logs -f dns` |
+
+    Roundcube, SnappyMail, and Cypht are not supported in Docker - only Rav is available.
+  </Tab>
+</Tabs>
+
+## Find the right page
+
+<Cards>
+  <Card title="Mail not being delivered" href="/docs/troubleshooting/mail-delivery" description="Outbound mail queued, bouncing, or landing in spam." />
+  <Card title="Services not running" href="/docs/troubleshooting/services" description="rspamd, management daemon, Radicale, or admin panel down." />
+  <Card title="TLS certificate errors" href="/docs/troubleshooting/tls-certificates" description="Browser certificate warnings, mail client validation failures." />
+  <Card title="Webmail not loading" href="/docs/troubleshooting/webmail" description="Rav or PHP webmail returning errors or blank pages." />
+  <Card title="Setup and access problems" href="/docs/troubleshooting/setup" description="Setup failing partway through, IP blocked by fail2ban." />
+</Cards>

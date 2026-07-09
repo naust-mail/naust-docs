@@ -1,0 +1,82 @@
+---
+title: Overview
+description: What runs on your box, what is optional, and how the pieces fit together.
+---
+
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+Naust runs several services. Some are always on; others are optional add-ons you enable at install time or later. Understanding what each service does helps you know where to look when something goes wrong.
+
+## Core services
+
+These run on every installation regardless of what options you chose:
+
+| Service | Role |
+|---------|------|
+| **Postfix** | Sends and receives mail over SMTP. The front door for all email. |
+| **Dovecot** | Serves IMAP to mail clients, delivers inbound mail to mailboxes, handles Sieve filters. |
+| **NSD** | Authoritative DNS server. Runs even in `DNS_MODE=external` - it just is not used for public resolution in that case. |
+| **Unbound** | Local DNS resolver used by Postfix and rspamd. Handles DNSSEC validation. |
+| **nginx** | Reverse proxy for the admin panel, webmail, and optional services. Also serves `.well-known` for Let's Encrypt. |
+| **fail2ban** | Watches SMTP, IMAP, and HTTP logs for repeated auth failures. Bans offending IPs. |
+
+If any of these are down, mail delivery or the admin panel is affected. `boxctl doctor` (bare metal) or `docker compose ps` (Docker) shows the health of all running services at a glance.
+
+## Spam filtering
+
+Exactly one spam filter is active at a time, configured via `SPAM_FILTER`. The two options are not drop-in replacements for each other - they install different sets of packages and hook into Postfix differently.
+
+**rspamd** (default) - handles DKIM signing, DMARC enforcement, greylisting, and Bayes spam scoring in a single service backed by Redis. It replaces four separate services from the SpamAssassin stack.
+
+**SpamAssassin** - the legacy stack, still supported. Uses OpenDKIM, OpenDMARC, Postgrey, and SpamAssassin separately. Heavier and slower, but familiar to anyone who ran classic MIAB.
+
+<Cards>
+  <Card title="rspamd" href="/docs/services/rspamd" description="Default. DKIM, DMARC, greylisting, and Bayes in one service." />
+  <Card title="SpamAssassin" href="/docs/services/spamassassin" description="Legacy stack. OpenDKIM, OpenDMARC, Postgrey, and SpamAssassin as separate services. Bare metal only." />
+</Cards>
+
+Switching between spam filters via `boxctl doctor` backs up Bayes training data before changing. Doing it via the environment variable directly does not.
+
+## Webmail
+
+Exactly one webmail client is installed at a time. The default is Rav. Options: `rav`, `roundcube`, `snappymail`, `cypht`, `none`. You can switch at any time with `boxctl doctor` or by re-running setup with `WEBMAIL_CLIENT` set.
+
+<Cards>
+  <Card title="Rav" href="/docs/services/rav" description="Fast, Rust-based webmail. The default. Proxied at the root path /." />
+</Cards>
+
+## Optional services
+
+These are off by default. Enable them at install time through the wizard, or later by
+setting the relevant key in `/etc/naust.conf` (bare metal) or `deploy/docker/.env`
+(Docker) and re-running setup.
+
+<Cards>
+  <Card title="Radicale" href="/docs/services/radicale" description="CalDAV and CardDAV. Contacts and calendars for iOS, Android, and Thunderbird." />
+  <Card title="FileBrowser" href="/docs/services/filebrowser" description="Web-based file manager at /files/. Admin users only." />
+  <Card title="ClamAV" href="/docs/services/clamav" description="Antivirus scanning for incoming attachments. Off by default - requires at least 1GB of RAM to run well." />
+</Cards>
+
+## Monitoring
+
+Exactly one monitoring tool is active at a time, configured via `MONITORING_TOOL`. It is optional - enable it through the setup wizard (bare metal) or, for Beszel and Munin, the matching Docker Compose profile. Netdata is bare metal only.
+
+| Tool | What it is |
+|------|------------|
+| **Beszel** | Lightweight Go dashboard (~30MB). Default in the "Recommended" bare-metal install profile. Runs as a non-root hub and agent pair. |
+| **Netdata** | Real-time metrics dashboard (~100MB). Auto-discovers running services. Non-root. Bare metal only. |
+| **Munin** | Classic RRD-based graphs. Default in the "Original" bare-metal install profile. Runs as root. |
+
+Once enabled, access it from **System > Monitoring** in the admin panel - the page opens the configured tool in a new tab, authenticated through your existing admin session. Switching tools via `boxctl doctor` backs up the previous tool's history but does not migrate it; the new tool starts empty.
+
+See the [Docker stack reference](/docs/reference/docker-ops) for how to enable Beszel in a Docker deployment - it is not yet offered by the `boxctl docker` wizard.
+
+## Encryption
+
+Two independent, opt-in features protect different things. Neither is on by default, and
+enabling one does not enable the other.
+
+<Cards>
+  <Card title="Encryption at rest" href="/docs/configuration/encryption-at-rest" description="Encrypts stored mail against server or disk compromise. Per user, no master key." />
+  <Card title="Rav PGP" href="/docs/services/rav#pgp-encryption" description="End-to-end message encryption in webmail. Protects message content between sender and recipient." />
+</Cards>

@@ -1,0 +1,23 @@
+name: TypeScript check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      # tsc --noEmit catches type errors; bun run build catches MDX/content issues
+      # that only surface when Next.js actually processes the pages. Both are fast
+      # enough with bun that running them in sequence is cheaper than a broken deploy.
+      - name: Check types and build
+        run: |
+          bun install --frozen-lockfile
+          bunx tsc --noEmit
+          bun run build

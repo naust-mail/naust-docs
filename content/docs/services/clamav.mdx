@@ -1,0 +1,137 @@
+---
+title: ClamAV
+description: Optional antivirus scanning for incoming email attachments.
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+ClamAV is an optional antivirus scanner that checks incoming email attachments. When enabled, infected mail is rejected before it reaches your users' inboxes.
+
+It is **off by default** because it is memory-hungry. On a server at the minimum 512 MB RAM, enabling ClamAV will leave little headroom. Plan for at least 1 GB RAM if you want to run it alongside everything else.
+
+## How it works
+
+ClamAV runs as `clamav-daemon`, listening on a Unix socket at `/run/clamav/clamd.ctl`. When rspamd processes an incoming message, its antivirus module sends the message to ClamAV over that socket. If a virus is found, rspamd rejects the message with the `CLAM_VIRUS` symbol.
+
+On bare metal, `clamav-freshclam` runs in the background and keeps the signature database up to date automatically. The Docker container updates signatures only at startup (see [Checking signature updates](#checking-signature-updates)).
+
+<Callout type="info">
+ClamAV only scans content up to 20 MB per message. Attachments larger than that are passed through unscanned.
+</Callout>
+
+## Enabling ClamAV
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    Use `boxctl doctor` to enable it interactively:
+
+    ```bash
+    sudo boxctl doctor
+    ```
+
+    Navigate to **ClamAV** and select "Enable ClamAV". Setup installs `clamav` and `clamav-daemon`, runs `freshclam` to download the initial signature database (this can take a minute or two on first run), and wires ClamAV into rspamd or SpamAssassin depending on your `SPAM_FILTER` setting.
+  </Tab>
+  <Tab value="Docker">
+    Set `ENABLE_CLAMAV=true` in `deploy/docker/.env`, then restart the stack with the `clamav` profile. ClamAV runs in its own `naust-clamav` container, gated behind `--profile clamav`.
+
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml --profile clamav up -d
+    ```
+
+    Omitting `--profile clamav` will not start the container even with `ENABLE_CLAMAV=true`.
+  </Tab>
+</Tabs>
+
+## Verifying it is running
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    From the CLI, run a non-interactive check:
+
+    ```bash
+    sudo boxctl doctor --check
+    ```
+
+    ClamAV shows as `✓ Running` when the daemon is active and the socket `/run/clamav/clamd.ctl` exists. It shows as `- Not installed` when `ENABLE_CLAMAV` is not set to `true`.
+
+    You can also check the services directly:
+
+    ```bash
+    systemctl status clamav-daemon
+    systemctl status clamav-freshclam
+    ```
+
+    From the admin panel, navigate to `https://your-hostname/admin` and go to **System > Status Checks**. ClamAV appears in the service list with its current status.
+  </Tab>
+  <Tab value="Docker">
+    Navigate to `https://your-hostname/admin` and go to **System > Status Checks**. ClamAV appears in the service list with its current status.
+
+    To check the processes directly, query supervisord in the `clamav` container:
+
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml exec clamav supervisorctl status
+    ```
+
+    Both `clamd` and `clamav-milter` should report `RUNNING`. See the [Docker service inspection reference](/docs/reference/docker-ops#service-inspection) for why `systemctl status` does not work inside containers.
+  </Tab>
+</Tabs>
+
+## Checking signature updates
+
+`clamav-freshclam` updates the signature database automatically. To see when it last updated:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash
+    journalctl -u clamav-freshclam -n 20
+    ```
+
+    If freshclam fails, check network connectivity. The error `WARNING: freshclam could not update signatures` in the setup log means it could not reach the ClamAV mirror during installation - the database will be updated the next time freshclam runs (it retries periodically).
+
+    <Callout type="warn">
+    ClamAV's update servers rate-limit requests. If you run setup multiple times in quick succession, freshclam may hit a rate limit and fail silently - setup prints a warning and continues. ClamAV will then start with an outdated or missing signature database and `boxctl doctor` only checks whether the daemon is running, not whether the signatures are current. If you suspect this happened, run `sudo freshclam` manually and check `/var/log/clamav/freshclam.log`.
+    </Callout>
+  </Tab>
+  <Tab value="Docker">
+    The Docker container has no freshclam daemon. It runs `freshclam` once at startup, then starts `clamd` and `clamav-milter` under supervisord. Signatures refresh only when the container restarts.
+
+    The startup update is logged to the container's output:
+
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml logs clamav | grep -i freshclam
+    ```
+
+    A line like `WARNING: freshclam could not update signatures` means the container could not reach the ClamAV mirror at startup - usually a network issue. To force a fresh update, restart the container:
+
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml --profile clamav restart clamav
+    ```
+  </Tab>
+</Tabs>
+
+## Disabling ClamAV
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    Use `boxctl doctor` (it stops and disables the services cleanly):
+
+    ```bash
+    sudo boxctl doctor
+    ```
+
+    Navigate to `ClamAV` and select "Disable ClamAV". Or set `ENABLE_CLAMAV=false` in `/etc/naust.conf` and re-run setup:
+
+    ```bash
+    sudo setup/install.sh
+    ```
+  </Tab>
+  <Tab value="Docker">
+    Set `ENABLE_CLAMAV=false` in `deploy/docker/.env` and restart the stack without the `clamav` profile:
+
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml up -d
+    docker compose -f deploy/docker/docker-compose.yml rm -sf clamav
+    ```
+  </Tab>
+</Tabs>

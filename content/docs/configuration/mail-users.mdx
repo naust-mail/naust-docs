@@ -1,0 +1,137 @@
+---
+title: Add and manage mail users
+description: Create mailboxes, change passwords, add aliases, and grant or revoke admin from the admin panel.
+---
+
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+Use this page to add a mailbox, change a password, add an alias, or change admin privileges -
+one task at a time, without touching the wider system. All tasks use the admin panel, the
+primary path. A command-line fallback is listed at the end for when the panel is unreachable.
+
+A mail user is a real mailbox with its own IMAP/SMTP login. An alias is a forwarding address
+with no mailbox of its own.
+
+## Add a mailbox
+
+<Steps>
+  <Step>
+    ### Open the Users page
+
+    In the admin panel, go to **Mail > Users** and click **Add User**.
+  </Step>
+  <Step>
+    ### Enter the address and password
+
+    Enter the full email address and a password. Leave the **Admin** box unchecked for a
+    normal mailbox. Save.
+  </Step>
+  <Step>
+    ### Confirm the user exists
+
+    The new address appears in the Users list.
+  </Step>
+</Steps>
+
+The user now appears in **Mail > Users** and can sign in over IMAP, or at webmail (`/`), with
+the password you set. The admin panel's **Mail** guide page lists the IMAP and SMTP settings
+to hand to the user.
+
+## Change a password
+
+<Steps>
+  <Step>
+    ### Open the user
+
+    In **Mail > Users**, click **Edit** on the user's row.
+  </Step>
+  <Step>
+    ### Set a new password
+
+    Enter a new password and save. The change takes effect immediately.
+  </Step>
+</Steps>
+
+The user can now sign in with the new password, and the old password no longer works.
+
+<Callout type="warn">
+If the user has encryption at rest enabled, this does not re-wrap their mail encryption key -
+they will need a saved recovery code to regain access to their mail. See
+[Recovering access](/docs/configuration/encryption-at-rest#recovering-access).
+</Callout>
+
+## Add an alias
+
+<Steps>
+  <Step>
+    ### Open the Aliases page
+
+    In the admin panel, go to **Mail > Aliases** and add a new alias.
+  </Step>
+  <Step>
+    ### Set the address and destination
+
+    Enter the incoming address and the destination it forwards to. A destination can be a
+    local mailbox or an external address. Save.
+  </Step>
+</Steps>
+
+The alias now appears in **Mail > Aliases**, and mail sent to the alias address arrives in the
+destination mailbox.
+
+## Grant or revoke admin
+
+Admin privilege lets a user sign in to the admin panel and manage the box.
+
+<Steps>
+  <Step>
+    ### Open the user
+
+    In **Mail > Users**, click **Edit** on the user's row.
+  </Step>
+  <Step>
+    ### Toggle the Admin box
+
+    Check **Admin** to grant, or uncheck it to revoke. Save.
+  </Step>
+</Steps>
+
+Granted users can now sign in to `/admin`. Revoked users are rejected at the admin panel but
+keep their mailbox.
+
+<Callout type="warn">
+You cannot remove admin from your own account in the admin panel. Keep at least one other
+admin before revoking your own, or you can lock the box out of administration. See
+[Recover a locked-out admin account](/docs/troubleshooting/account-recovery).
+</Callout>
+
+## Command-line fallback
+
+When the admin panel is unreachable but the management daemon is running, manage users from
+the host. The installed CLI is root-only - it reads the daemon's API key from
+`/var/lib/naust/api.key`.
+
+```bash
+# Add a user (prompts for a password)
+sudo /usr/local/lib/naust/management/core/cli.py user add alice@example.com
+
+# Set a password
+sudo /usr/local/lib/naust/management/core/cli.py user password alice@example.com
+
+# Grant or revoke admin
+sudo /usr/local/lib/naust/management/core/cli.py user make-admin alice@example.com
+sudo /usr/local/lib/naust/management/core/cli.py user remove-admin alice@example.com
+
+# Add an alias
+sudo /usr/local/lib/naust/management/core/cli.py alias add info@example.com alice@example.com
+```
+
+Run the command with no arguments to see every subcommand.
+
+<Cards>
+  <Card title="First steps in the admin panel" href="/docs/getting-started/first-steps" />
+  <Card title="Two-factor authentication" href="/docs/configuration/two-factor-auth" description="Add a passkey or authenticator app to a mail user's login." />
+  <Card title="Recover a locked-out admin account" href="/docs/troubleshooting/account-recovery" />
+</Cards>

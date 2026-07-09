@@ -1,0 +1,186 @@
+---
+title: DNS Setup
+description: Configure DNS records so your mail server is reachable and your mail is delivered.
+---
+
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+DNS is how the internet knows your server exists and that it is allowed to send mail for your domain. Missing or wrong records cause mail to bounce, land in spam, or get silently dropped.
+
+## DNS modes
+
+During setup you chose one of two DNS modes:
+
+**Self-hosted (`DNS_MODE=self`)** - The box runs its own authoritative nameserver (NSD). You point your domain's NS records at `ns1.mail.example.com` and `ns2.mail.example.com` (both pointing to your server's IP), and the box manages all DNS records automatically. This is the default. Records are regenerated every time you add a mail user or alias.
+
+**External (`DNS_MODE=external`)** - You manage DNS yourself at Cloudflare, Route53, Hetzner DNS, or any other provider. The box does not run as an authoritative nameserver. You copy the records from the admin panel and set them manually. Status checks skip the NS delegation check.
+
+The tradeoff: self-hosted DNS is automatic but means your box is a single point of failure - if the server goes down, DNS stops resolving too. External DNS is more work upfront but lets you keep DNS running even if the mail server is down, and gives you access to your provider's DDoS protection and anycast network.
+
+<Callout type="info">
+Setting `DNS_MODE=external` only changes what the status checker reports - NSD still installs and starts regardless. The box does not push records to your external provider automatically. After any change (adding a mail user, a new domain, or re-running setup), you need to go to **DNS > External DNS** in the admin panel and manually apply the updated records at your provider.
+</Callout>
+
+## Setting records at your DNS provider
+
+The admin panel generates the exact records you need, with correct values for your specific box. This is the authoritative source - use it, not hardcoded examples from a blog post.
+
+<Steps>
+  <Step>
+    ### Log in to the admin panel
+
+    Navigate to `https://mail.example.com/admin` and log in with your admin credentials.
+  </Step>
+  <Step>
+    ### Open the External DNS page
+
+    In the sidebar, go to **DNS > External DNS**. You will see a table of every DNS record the box needs, grouped by zone, with each record labelled **Required** or **Recommended**.
+  </Step>
+  <Step>
+    ### Copy each record to your DNS provider
+
+    Set every Required record. Set all Recommended records too - they directly affect deliverability. The Optional records are genuinely optional.
+
+    You can also download the raw zone file using the **Download zone file** button if your provider accepts zone file imports.
+  </Step>
+</Steps>
+
+<Callout type="info">
+If you are using self-hosted DNS (`DNS_MODE=self`), the box manages these records automatically. You only need to set the NS and glue records at your registrar once - see [Self-hosted NS records](#self-hosted-ns-records) below.
+</Callout>
+
+<Cards>
+  <Card title="DNS records reference" href="/docs/reference/dns-records" description="What each record type does - A, MX, SPF, DKIM, DMARC, PTR, MTA-STS, DANE." />
+</Cards>
+
+## Self-hosted NS records
+
+If you are using `DNS_MODE=self`, you need to set these once at your domain registrar. You do not need to set them if using external DNS.
+
+**NS records** - point your domain at the box as its nameserver:
+
+```text
+example.com.    NS    ns1.mail.example.com.
+example.com.    NS    ns2.mail.example.com.
+```
+
+**Glue records** - because `ns1.mail.example.com` is itself under `example.com`, registrars need an A record for the nameserver stored alongside the NS delegation (this is called a glue record):
+
+```text
+ns1.mail.example.com.    A    192.0.2.1
+ns2.mail.example.com.    A    192.0.2.1
+```
+
+Both `ns1` and `ns2` point to the same IP. Your registrar's control panel will have a specific field for glue records - look for "Nameserver IP" or "Host records" when setting the NS delegation.
+
+<Callout type="warn">
+Do not set NS records pointing at the box and also manually set individual DNS records at the same registrar. If the box is authoritative for a zone, all records for that zone must come from the box.
+</Callout>
+
+## DKIM key rotation
+
+DKIM keys are generated once during setup and never rotated automatically. The selector is hardcoded to `mail`. If you need to rotate the key (suspected compromise, security policy requirement), you must do it manually - there is no tooling for this.
+
+Mail signed with the old key during the transition window will fail DKIM verification at receivers - there is no way to avoid this gap without pre-publishing the new selector before switching.
+
+<Steps>
+  <Step>
+    ### Generate a new key with a new selector
+
+    Create a new RSA key pair. The new selector name must be different from `mail` (e.g. `mail2`). Place the private key at `/home/user-data/mail/dkim/mail2.private` and generate the TXT record value from the public key.
+  </Step>
+  <Step>
+    ### Publish the new TXT record
+
+    Add `mail2._domainkey.example.com` TXT record in DNS with the new public key value. If using self-hosted DNS, add it via the admin panel's custom DNS records page. If using external DNS, add it at your provider.
+  </Step>
+  <Step>
+    ### Wait for propagation
+
+    Wait for your DNS TTL to expire so the new record has propagated. Check with:
+
+    ```bash
+    # Verify the new DKIM record is live
+    dig TXT mail2._domainkey.example.com
+    ```
+  </Step>
+  <Step>
+    ### Update rspamd's DKIM config and restart
+
+    Update the rspamd DKIM signing config to reference the new selector and key path, then restart rspamd:
+
+    <Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+      <Tab value="Bare metal">
+        ```bash
+        # Restart rspamd to load the updated DKIM signing config
+        systemctl restart rspamd
+        ```
+      </Tab>
+      <Tab value="Docker">
+        ```bash
+        # Restart the rspamd container to load the updated config
+        docker compose -f deploy/docker/docker-compose.yml restart rspamd
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+  <Step>
+    ### Remove the old record
+
+    Once traffic confirms the new key is working (check `dkim=pass` in received headers), remove the old `mail._domainkey.example.com` TXT record from DNS.
+  </Step>
+</Steps>
+
+## Verifying your DNS
+
+After setting records, allow time for propagation - usually under an hour for most providers, but up to 48 hours in worst cases. Then check:
+
+<Steps>
+  <Step>
+    ### Run Status Checks
+
+    In the admin panel, go to **System > Status Checks**. This runs a comprehensive check of every Required and Recommended DNS record, your PTR record, DKIM, DMARC, MX, and more. Any failures are shown with specific instructions for how to fix them.
+  </Step>
+  <Step>
+    ### Send a test message
+
+    Send a message to an external address (Gmail, Fastmail, etc.) and check that it arrives in the inbox, not spam. Most major providers show authentication results in the email headers - look for `dkim=pass`, `spf=pass`, and `dmarc=pass`.
+  </Step>
+  <Step>
+    ### Check from the command line (optional)
+
+    You can verify individual records using `dig`:
+
+    ```bash
+    # MX record
+    dig MX example.com
+
+    # SPF record
+    dig TXT example.com
+
+    # DKIM record
+    dig TXT mail._domainkey.example.com
+
+    # DMARC record
+    dig TXT _dmarc.example.com
+
+    # PTR record (replace with your server's IP)
+    dig PTR 1.2.0.192.in-addr.arpa
+    ```
+  </Step>
+</Steps>
+
+## Common problems
+
+| Symptom | Most likely cause | Fix |
+|---|---|---|
+| Mail goes to spam | SPF, DKIM, or DMARC missing or incorrect | Check Status Checks; copy current values from admin panel DNS page |
+| Outbound mail rejected with "does not have rDNS" | PTR record not set | Set reverse DNS at your hosting provider (not your registrar) to match your mail server hostname exactly |
+| Outbound mail rejected with "550 SPF" | SPF record missing or pointing at wrong server | Set `v=spf1 mx -all` TXT record on your domain |
+| Inbound mail bounces (no route to host) | MX record missing or wrong | MX must be `10 mail.example.com.` pointing at your primary hostname |
+| Clients can't auto-configure | autoconfig/autodiscover A records missing | Set both subdomains to your server's IP, or configure manually in the client |
+| Status Checks shows NS warning | NS records at registrar point at wrong server | Update NS delegation at registrar to `ns1/ns2.mail.example.com` |
+| Status Checks shows DNSSEC error | DS record at registrar is wrong or stale | Update DS record using the values shown in Status Checks |

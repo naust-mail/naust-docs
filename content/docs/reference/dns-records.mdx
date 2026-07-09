@@ -1,0 +1,109 @@
+---
+title: DNS records reference
+description: What each DNS record type does and why it matters for mail delivery.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+The admin panel generates the exact values for your box under **DNS > External DNS**. Use those values - the examples here are illustrative only.
+
+## A and AAAA - server address
+
+The A record maps your primary hostname to your server's IPv4 address. The AAAA record does the same for IPv6 (optional but recommended).
+
+```
+mail.example.com.    A      192.0.2.1
+mail.example.com.    AAAA   2001:db8::1
+```
+
+Every other record depends on this one being correct. Mail servers connect to the address in your MX record, which must resolve via an A (or AAAA) record.
+
+## MX - where to deliver mail
+
+The MX record tells other mail servers where to deliver email addressed to your domain. It must point to your primary hostname (not an IP address directly).
+
+```
+example.com.    MX    10 mail.example.com.
+```
+
+The `10` is the priority. If this record is missing or wrong, inbound mail bounces immediately with a delivery failure.
+
+## SPF - which servers can send your mail
+
+SPF (Sender Policy Framework) is a TXT record that lists which servers are authorised to send mail claiming to be from your domain. The box generates a strict record that permits only itself:
+
+```
+example.com.    TXT    "v=spf1 mx -all"
+```
+
+`mx` means "the server(s) in my MX record", and `-all` means "reject everything else". If this record is missing, many receiving servers will mark your mail as suspicious or spam. If it points at the wrong server, your mail will fail SPF checks.
+
+## DKIM - cryptographic mail signing
+
+DKIM (DomainKeys Identified Mail) adds a cryptographic signature to every outgoing message. Receiving servers verify the signature against a public key published in DNS. This proves the message was sent by your server and was not tampered with in transit.
+
+The record name follows the pattern `mail._domainkey.example.com` (the `mail` part is the selector, which matches the key name generated during setup):
+
+```
+mail._domainkey.example.com.    TXT    "v=DKIM1; h=sha256; k=rsa; p=MIIBIjAN..."
+```
+
+The public key value (`p=...`) is unique to your server. Copy it from the admin panel - do not use an example value. The key is generated at `/home/user-data/mail/dkim/mail.txt` during setup and is the same key used for all domains on the box.
+
+If DKIM is missing, most mail reaches the inbox but sits alongside a warning in spam filters. Combined with a missing SPF, mail will reliably go to spam or be rejected.
+
+## DMARC - policy for authentication failures
+
+DMARC (Domain-based Message Authentication, Reporting and Conformance) tells receiving servers what to do when a message claims to be from your domain but fails SPF or DKIM checks. The box sets a `quarantine` policy by default:
+
+```
+_dmarc.example.com.    TXT    "v=DMARC1; p=quarantine;"
+```
+
+`p=quarantine` means "put failing mail in spam". The alternatives are `p=reject` (refuse it entirely) or `p=none` (do nothing, just monitor). DMARC on its own does not break anything if missing, but without it you have no protection against others spoofing your domain.
+
+## PTR - reverse DNS
+
+The PTR record is the reverse of an A record: given an IP address, it returns a hostname. Mail servers check that the IP your mail came from has a PTR record that matches your primary hostname.
+
+```
+192.0.2.1  ->  mail.example.com
+```
+
+<Callout type="warn">
+PTR records are **not** set at your DNS registrar or provider. They are set at your **hosting provider** (Hetzner, DigitalOcean, Vultr, AWS, etc.) in the server or networking settings - usually labelled "Reverse DNS" or "rDNS" in your VPS control panel.
+
+Without a matching PTR record, many mail servers will reject your mail with an error like "does not have rDNS". This is one of the most common reasons outbound mail fails.
+</Callout>
+
+The PTR must match your mail server hostname exactly - the same value you entered during setup.
+
+## autoconfig and autodiscover - email client setup
+
+These A records point `autoconfig.example.com` and `autodiscover.example.com` to your server. When a user adds their email account to Thunderbird or Outlook, the client queries these subdomains to fetch connection settings automatically instead of asking the user to enter IMAP and SMTP settings manually.
+
+```
+autoconfig.example.com.     A    192.0.2.1
+autodiscover.example.com.   A    192.0.2.1
+```
+
+These are optional. Mail delivery works fine without them. They only affect the new-account setup experience in email clients.
+
+## MTA-STS - enforce TLS for incoming mail
+
+MTA-STS (Mail Transfer Agent Strict Transport Security) tells other mail servers to only deliver to your box over TLS, and to reject delivery if your TLS certificate is invalid. It requires:
+
+- An `_mta-sts.example.com` TXT record with a policy ID
+- An `mta-sts.example.com` A record pointing to your server (for serving the policy over HTTPS)
+
+The box generates both automatically when your SSL certificate is valid. They appear as Optional records in the admin panel. The `_smtp._tls.example.com` TXT record (TLSRPT) is also optional and only appears if you have configured `MTA_STS_TLSRPT_RUA`.
+
+## DANE TLSA - certificate pinning over DNSSEC
+
+TLSA records advertise your server's TLS certificate fingerprint in DNS, so connecting mail servers can verify the certificate out-of-band (without relying on a certificate authority). This only works if DNSSEC is enabled and your DS record is set at the registrar.
+
+```
+_25._tcp.mail.example.com.    TLSA    3 1 1 <hash>
+```
+
+This is optional. It only provides value when DNSSEC is configured end-to-end.

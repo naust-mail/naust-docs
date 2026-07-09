@@ -1,0 +1,167 @@
+---
+title: Docker stack reference
+description: Container names, ports, profiles, volumes, and operational commands for the Docker Compose stack.
+---
+
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+The Docker stack splits each logical service into its own container. All containers share a
+named `storage` volume that mirrors the bare-metal `/home/user-data` layout, so the management
+daemon, mail stack, and optional services all read from the same place.
+
+## Core containers
+
+These run on every `docker compose up`:
+
+| Container | Name | Role |
+|-----------|------|------|
+| `dns` | `naust-dns` | NSD (authoritative) + Unbound (resolver) |
+| `redis` | `naust-redis` | Redis - required by rspamd |
+| `rspamd` | `naust-rspamd` | Spam filtering, DKIM, DMARC, greylisting |
+| `mail` | `naust-mail` | Postfix + Dovecot |
+| `management` | `naust-management` | Flask management daemon |
+| `nginx` | `naust-nginx` | Reverse proxy and web server |
+
+## Optional containers (profiles)
+
+Optional services are gated by Docker Compose profiles. To start one, you need **both**:
+
+1. The corresponding key set to `true` in `deploy/docker/.env`
+2. The `--profile <name>` flag when running `docker compose`
+
+| Profile flag | Container | Key in `.env` |
+|---|---|---|
+| `--profile rav` | `naust-webmail` | `WEBMAIL_CLIENT=rav` |
+| `--profile filebrowser` | `naust-filebrowser` | `ENABLE_FILEBROWSER=true` |
+| `--profile radicale` | `naust-radicale` | `ENABLE_RADICALE=true` |
+| `--profile monitoring` | `naust-munin` | *(no key required)* |
+| `--profile beszel` | `naust-beszel-hub`, `naust-beszel-agent` | `MONITORING_TOOL=beszel` |
+| `--profile clamav` | `naust-clamav` | `ENABLE_CLAMAV=true` |
+
+Setting the key without the profile flag (or vice versa) will not start the container.
+
+<Callout type="info">
+Beszel is not yet offered by the `boxctl docker` wizard - set `MONITORING_TOOL=beszel` in `.env`
+manually and add `--profile beszel` to your `docker compose` command. Netdata has no Docker
+container; it only runs bare metal.
+</Callout>
+
+<Callout type="warn">
+If a profile flag is missing for an enabled service, nginx may fail to start entirely - taking down HTTPS for all services including the admin panel. This happens because nginx's config includes proxy routes for optional service hostnames, and if those containers are not running, nginx cannot resolve them. The error appears in nginx logs as "host not found in upstream". Always use the exact `docker compose` command the wizard printed - it includes the correct `--profile` flags for your setup.
+</Callout>
+
+For the initial setup walkthrough, see [Docker Installation](/docs/getting-started/docker).
+
+## Ports
+
+The default compose file uses safe development ports to avoid conflicts with
+`systemd-resolved` and residential ISP port blocks. For a production server, apply the
+`docker-compose.prod.yml` overlay to switch to standard ports.
+
+| Service | Default (dev) | Production |
+|---------|--------------|------------|
+| DNS | 5354/tcp+udp | 53/tcp+udp |
+| HTTP | 8080 | 80 |
+| HTTPS | 8443 | 443 |
+| SMTP | 2525 | 25 |
+| SMTPS | 465 | 465 |
+| Submission | 587 | 587 |
+| IMAPS | 993 | 993 |
+| Sieve | 4190 | 4190 |
+
+<Tabs items={['Development', 'Production']}>
+  <Tab value="Development">
+    Default - safe for local testing, no port conflicts:
+
+    ```bash title="start with development ports"
+    docker compose -f deploy/docker/docker-compose.yml up -d --build
+    ```
+  </Tab>
+  <Tab value="Production">
+    Apply the production overlay to bind standard ports:
+
+    ```bash title="start with production ports"
+    docker compose \
+      -f deploy/docker/docker-compose.yml \
+      -f deploy/docker/docker-compose.prod.yml \
+      up -d --build
+    ```
+  </Tab>
+</Tabs>
+
+## Rebuilding a single container
+
+After pulling changes to only one part of the codebase, you can rebuild just that
+container without restarting everything:
+
+```bash title="rebuild and restart one container"
+docker compose -f deploy/docker/docker-compose.yml build mail
+docker compose -f deploy/docker/docker-compose.yml up -d --no-deps mail
+```
+
+## Viewing logs
+
+```bash title="view logs"
+# All containers
+docker compose -f deploy/docker/docker-compose.yml logs -f
+
+# A specific container
+docker compose -f deploy/docker/docker-compose.yml logs -f mail
+```
+
+## Service inspection
+
+Containers run their programs under supervisord, not systemd. `systemctl status` and
+`journalctl` do not work inside a container - the systemctl stub only routes
+`start|restart|reload|stop`. Use these two patterns instead.
+
+| Goal | Command |
+|---|---|
+| Read a service's logs | `docker compose -f deploy/docker/docker-compose.yml logs <service>` |
+| Check a service's process status | `docker compose -f deploy/docker/docker-compose.yml exec <service> supervisorctl status` |
+
+`<service>` is the compose service name (for example `mail`, `rspamd`, `clamav`), not the
+container name. `supervisorctl status` lists each supervised program and its state;
+`RUNNING` means the program is up.
+
+## Reconfiguring
+
+To add or remove an optional service after the initial install:
+
+<Steps>
+  <Step>
+    ### Edit deploy/docker/.env
+
+    Set the relevant key for the service you want to add or remove. For example, to add FileBrowser:
+
+    ```ini title="deploy/docker/.env"
+    ENABLE_FILEBROWSER=true
+    ```
+  </Step>
+  <Step>
+    ### Restart with updated profile flags
+
+    Include all active `--profile` flags - omitting any will stop that container:
+
+    ```bash title="restart with updated profiles"
+    # Restart with all active profiles; --build only needed if code changed
+    docker compose \
+      -f deploy/docker/docker-compose.yml \
+      --profile rav \
+      --profile filebrowser \
+      --profile radicale \
+      up -d --build filebrowser
+    ```
+  </Step>
+</Steps>
+
+<Callout type="info">
+  You must repeat all active profile flags every time you run `docker compose up`. Omitting
+  a profile flag will stop that container.
+</Callout>
+
+<Callout type="warn">
+Never use `docker compose down -v`. The `-v` flag removes all named volumes, including `storage` (all user mail and data) and `redis-data` (rspamd Bayes and greylisting history). This is unrecoverable without a backup. Plain `docker compose down` without `-v` is safe - all data persists.
+</Callout>

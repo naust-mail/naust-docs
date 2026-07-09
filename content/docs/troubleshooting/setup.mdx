@@ -1,0 +1,54 @@
+---
+title: Setup and access problems
+description: Fix setup failures, fail2ban IP blocks, and first-run issues.
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+## Setup fails partway through
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    `sudo setup/install.sh` exits with an error. Setup logs to `/tmp/naust-setup.log` -
+    check the end of that file for the specific error:
+
+    ```bash
+    # Show the last 100 lines of the setup log
+    tail -100 /tmp/naust-setup.log
+    ```
+
+    Setup is idempotent - once you fix the underlying issue, re-run it and it will resume from where it left off (skipping completed steps via the setup state database at `/usr/local/lib/naust/setup-state.db`).
+  </Tab>
+  <Tab value="Docker">
+    `docker compose up --build` fails, or a container never becomes healthy. Check which
+    container failed and view its logs:
+
+    ```bash
+    # Show health status of all containers
+    docker compose -f deploy/docker/docker-compose.yml ps
+    # Show logs for the failing container
+    docker compose -f deploy/docker/docker-compose.yml logs <container-name>
+    ```
+
+    For build failures, the error appears in the `docker compose up --build` output directly. Fix the underlying issue and re-run the same `docker compose` command - containers that were already healthy are not rebuilt.
+  </Tab>
+</Tabs>
+
+---
+
+## Your IP is blocked by fail2ban
+
+Connections to SMTP, IMAP, or the admin panel are refused, but you can still reach the box
+from another IP. fail2ban has banned your address after repeated auth failures. Find the jail
+and unban it:
+
+```bash
+# List all active jails and banned IPs
+sudo fail2ban-client status
+# Show details for a specific jail
+sudo fail2ban-client status <jail-name>
+# Unban your IP from a specific jail
+sudo fail2ban-client set <jail-name> unbanip <your-ip>
+```
+
+Common jail names: `postfix`, `dovecot`, `nginx-http-auth`, `recidive`.

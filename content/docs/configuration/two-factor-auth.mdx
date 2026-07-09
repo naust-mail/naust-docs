@@ -1,0 +1,67 @@
+---
+title: Two-Factor Authentication
+description: Add a passkey or authenticator app to your admin panel account for a second login step.
+---
+
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Any mail user with an admin panel login can add a second factor to their account - a passkey, an authenticator app (TOTP), or both. This is separate from mail encryption at rest; it protects your admin panel/webmail login, not your stored mail.
+
+Manage it in the admin panel under **Two-Factor Auth** in the sidebar.
+
+## Passkeys
+
+A passkey is a hardware key, or your device's built-in authenticator (Touch ID, Windows Hello, a phone's screen lock), used instead of typing a password and code separately.
+
+<Steps>
+  <Step>
+    ### Open Two-Factor Auth
+
+    Go to **Two-Factor Auth** in the sidebar and click **Add a passkey**.
+  </Step>
+  <Step>
+    ### Name it
+
+    Give it a name you'll recognize later, e.g. `My MacBook` or `YubiKey`. You can register more than one passkey on the same account.
+  </Step>
+  <Step>
+    ### Follow your browser's prompt
+
+    Your browser will ask you to create a passkey using whatever authenticator is available on the device - a security key, fingerprint reader, or face unlock.
+  </Step>
+</Steps>
+
+You can remove a passkey at any time from the same page. Removing your only passkey does not disable login - you'll still need your password, plus TOTP if that's also enabled.
+
+## Authenticator app (TOTP)
+
+A TOTP app (FreeOTP, Google Authenticator, or any RFC 6238-compatible app) generates a 6-digit code that changes every 30 seconds.
+
+<Steps>
+  <Step>
+    ### Scan the QR code
+
+    On the **Two-Factor Auth** page, under **Authenticator App (TOTP)**, scan the QR code with your app, or enter the shown secret manually if your app doesn't support scanning.
+  </Step>
+  <Step>
+    ### Label the device (optional)
+
+    Give it a label such as `my phone` so you can tell entries apart if you ever add more than one.
+  </Step>
+  <Step>
+    ### Enter the 6-digit code
+
+    Type the current code from your app and click **Enable**.
+  </Step>
+</Steps>
+
+<Callout type="info">
+Enabling TOTP logs you out immediately, so you're forced to confirm the new second factor works before your existing session outlives it.
+</Callout>
+
+You can disable TOTP at any time from the same page.
+
+## Locked out
+
+If you lose access to your passkey or authenticator app and can't sign in, an administrator with shell access can remove a factor from the CLI. See [Your TOTP device is lost](/docs/troubleshooting/account-recovery#your-totp-device-is-lost) or [Your passkey no longer works](/docs/troubleshooting/account-recovery#your-passkey-no-longer-works) in Account recovery for the exact commands.

@@ -1,0 +1,54 @@
+---
+title: Radicale
+description: CalDAV and CardDAV server for contacts and calendars.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+Radicale provides CalDAV (calendars) and CardDAV (contacts) sync. It is optional and disabled by default. Enable it with `ENABLE_RADICALE=true` in `naust.conf`.
+
+## How storage works
+
+<Tabs items={['Rav', 'Other webmail']} groupId="webmail" persist>
+  <Tab value="Rav">
+    Radicale reads and writes the Rav per-user SQLite databases at `/home/user-data/rav/<hash>/db.sqlite`. Contacts and calendar events created in Rav's web UI show up in your DAV clients, and vice versa - they share the same data.
+
+    **Before you connect a DAV client, log into Rav webmail at least once** with the account you want to sync. The database file for that user does not exist until first login. Radicale's storage plugin looks for that file when a client connects.
+
+    If the file is missing, read-only DAV operations (discovery, listing calendars) return empty collections silently. But any write - adding a contact or event from your phone - returns HTTP 500. The error in `/var/log/radicale.log` reads `No Rav database found for user - log into Rav first`.
+
+    If you have already set up a DAV client and it shows empty collections, this is the most likely cause.
+  </Tab>
+  <Tab value="Other webmail">
+    Radicale uses its own independent file storage at `/var/lib/radicale/collections/`. Contacts and calendar events are completely separate from your webmail client - changes in one do not appear in the other.
+
+    There is no prerequisite step before connecting a DAV client. Just enter your credentials and sync.
+  </Tab>
+</Tabs>
+
+## Client setup
+
+The admin panel shows the exact connection settings with your real hostname filled in - go to **Mail > Sync Guide**. The values below use a placeholder hostname.
+
+| Setting | Value |
+|---------|-------|
+| Server URL | `https://mail.example.com/radicale/` |
+| Username | Your full email address (e.g. `user@example.com`) |
+| Password | Your mail password |
+
+iOS, Android (DAVx5), and Thunderbird are all tested and working. The `.well-known/carddav` and `.well-known/caldav` endpoints redirect to `/radicale/` automatically, so clients that support autodiscovery will find the server without you entering the full path.
+
+<Callout type="warn">
+Collection URLs must end with a trailing slash. Without it, clients see an empty server with no calendars or contacts. If your client reports "calendar not found" or shows an empty address book, a missing trailing slash is the most likely cause.
+
+The correct format:
+- `https://mail.example.com/radicale/user@example.com/contacts/`
+- `https://mail.example.com/radicale/user@example.com/calendar/`
+</Callout>
+
+## Authentication
+
+Radicale authenticates against the management daemon's `/auth/verify` endpoint, which proxies to Dovecot. The same username and password used for IMAP and webmail also work for CalDAV/CardDAV. There is no separate Radicale user management.
+
+If Radicale logins are failing for all users, check that the management daemon is running - Radicale cannot authenticate without it.

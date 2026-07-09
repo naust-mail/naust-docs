@@ -1,0 +1,109 @@
+---
+title: Encryption at rest
+description: Encrypt a mailbox's stored mail with a per-user key that only the user's password, a recovery code, or a passkey can unwrap.
+---
+
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+Encryption at rest protects stored mail if the box's disk or backups are compromised - it does
+not protect mail in transit or from the mail server itself while it is running. It is opt-in,
+per user, and there is no master key: losing a password and every recovery code makes that
+mailbox's mail permanently unrecoverable.
+
+## Enabling the feature
+
+`ENCRYPTION_AT_REST=true` is a server-wide switch that only makes the feature available - it
+does not encrypt anyone's mail by itself. Each user must separately enroll from their own
+account. See [Settings reference](/docs/configuration/settings) for the config key.
+
+## Enrolling a mailbox
+
+<Steps>
+  <Step>
+    ### Open the Encryption page
+
+    Sign in to the admin panel and go to **Account > Encryption**. Click **Enable encryption**.
+  </Step>
+  <Step>
+    ### Read the warning and confirm your password
+
+    A warning explains that losing your password and every recovery code makes your mail
+    permanently unrecoverable, and that an admin-initiated password reset requires a recovery
+    code to restore access. Enter your current password and click **Continue**.
+  </Step>
+  <Step>
+    ### Save the 4 recovery codes
+
+    Four codes are shown, in the form `A3K7-9MNP-2QRT-X5BC`. Click **Copy all** and store them
+    somewhere safe outside the box - a password manager, not a file on the server. They are
+    shown once and cannot be retrieved later, only replaced.
+  </Step>
+  <Step>
+    ### Confirm you saved them
+
+    Click **I have saved my codes**, then retype the one code you are prompted for and click
+    **Confirm**.
+  </Step>
+</Steps>
+
+Encryption is enabled once you see a success message and the Encryption page shows "Recovery
+codes" and "Recover access" cards. New mail delivered to this mailbox is now encrypted at rest.
+
+<Callout type="warn">
+There is no master key. If you lose your password and all 4 recovery codes, this mailbox's mail
+is permanently unrecoverable - not by you, and not by an administrator.
+</Callout>
+
+## Recovering access
+
+### You still know your password
+
+Nothing to do. Decryption happens automatically on login.
+
+### An administrator reset your password
+
+<Callout type="warn">
+Resetting a user's password - from the admin panel's **Mail > Users > Edit** or via the
+`user password` CLI command - only changes the login password. It does not re-wrap the mail
+encryption key. If the account has encryption at rest enabled, the user's mail stops decrypting
+until they re-link it themselves.
+</Callout>
+
+After a password reset, the user signs in to the admin panel with the new password, opens
+**Account > Encryption**, and clicks **Re-link with a recovery code**. This uses one of the 4
+codes from enrollment to restore decryption under the new password. If they have no recovery
+code left, the mail encrypted before the reset is unrecoverable.
+
+### Replacing recovery codes
+
+From **Account > Encryption**, click **Generate new recovery codes**. This invalidates the old
+4 codes only after you confirm the new set the same way as initial enrollment - the old codes
+keep working until that confirmation completes.
+
+## Turning it off
+
+```bash title="disable encryption at rest for a user"
+sudo /usr/local/lib/naust/management/core/cli.py user encryption disable alice@example.com
+```
+
+This prompts you to type the user's email address to confirm, then deletes that user's
+encryption key slots. It does not decrypt mail already stored - any mail encrypted before you
+run this becomes permanently unrecoverable. Only run it if the mailbox has no encrypted mail, or
+you are accepting that loss.
+
+## Checking status
+
+```bash title="check one user"
+sudo /usr/local/lib/naust/management/core/cli.py user encryption status alice@example.com
+```
+
+```bash title="list every user with encryption enabled"
+sudo /usr/local/lib/naust/management/core/cli.py user encryption list
+```
+
+<Cards>
+  <Card title="Recover a locked-out admin account" href="/docs/troubleshooting/account-recovery" description="Password, TOTP, and passkey recovery flows - read the warning above first if encryption at rest is enabled." />
+  <Card title="Settings reference" href="/docs/configuration/settings" description="ENCRYPTION_AT_REST and other config keys." />
+</Cards>

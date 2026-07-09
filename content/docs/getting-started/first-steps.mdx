@@ -1,0 +1,63 @@
+---
+title: Your first login
+description: What the admin panel contains, where to start, and the one check to run right after install.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+Once setup finishes, every install lands at the admin panel: `https://your-hostname/admin`.
+This page explains what is there and how to find your way around. It does not walk through
+tasks - each task has its own how-to.
+
+You sign in with the first admin account created during setup. That account is a normal mail
+user with the `admin` privilege.
+
+## Run Status Checks first
+
+Before anything else, open **System > Status Checks**. This is the single most useful screen
+on a fresh box. It runs live checks against your real configuration and reports what is wrong:
+
+- DNS records that are missing or do not match
+- TLS certificates that are missing or expiring
+- Mail-related problems, including a blocked outbound port 25
+- Services that are not running
+
+A green run means the box is reachable and correctly configured. A red or yellow item tells
+you exactly what to fix and usually links to the setting that controls it. Re-run it after any
+DNS or configuration change.
+
+## What each section does
+
+The admin panel groups everything into a few sections. This is an orientation, not a reference -
+follow the linked how-tos for the actual procedures.
+
+- **Mail** - add and manage mailboxes, aliases, and admin privileges. See
+  [Add and manage mail users](/docs/configuration/mail-users).
+- **DNS** - view the DNS records the box expects, and manage custom records. See
+  [DNS configuration](/docs/configuration/dns).
+- **System** - Status Checks, backups, TLS, and overall box health.
+- **TLS (SSL)** - certificate status and provisioning. The box requests Let's Encrypt
+  certificates automatically once DNS resolves.
+- **Backup** - configure where backups go and confirm they are running. See
+  [Backups](/docs/maintenance/backups).
+
+## One failure that affects everything
+
+The management daemon authenticates not just the admin panel, but also Rav webmail,
+Radicale (calendars and contacts), and FileBrowser. They all verify logins through the same
+daemon.
+
+<Callout type="warn">
+If the management daemon is down, logins fail for the admin panel, webmail, Radicale, and
+FileBrowser at the same time. A user reporting "webmail won't let me in" may actually be hitting
+a down daemon, not a webmail bug. Check the daemon first. See
+[Webmail not loading](/docs/troubleshooting/webmail) and
+[Service checks](/docs/troubleshooting/services).
+</Callout>
+
+<Cards>
+  <Card title="Add and manage mail users" href="/docs/configuration/mail-users" />
+  <Card title="Run basic checks" href="/docs/troubleshooting/basic-checks" />
+  <Card title="Recover a locked-out admin account" href="/docs/troubleshooting/account-recovery" />
+</Cards>

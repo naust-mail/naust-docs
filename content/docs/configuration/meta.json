@@ -1,0 +1,13 @@
+{
+  "title": "Configuration",
+  "pages": [
+    "settings",
+    "dns",
+    "smtp-relay",
+    "api-tokens",
+    "mail-users",
+    "two-factor-auth",
+    "encryption-at-rest",
+    "..."
+  ]
+}

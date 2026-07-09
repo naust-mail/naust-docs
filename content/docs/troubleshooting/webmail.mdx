@@ -1,0 +1,100 @@
+---
+title: Webmail not loading
+description: Fix Rav or PHP-based webmail returning errors, blank pages, login failures, or missing search results.
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+This page is the canonical home for all webmail fixes. Most common cause first.
+
+## Webmail shows a blank page or fails to load
+
+The webmail interface at `/` returns an error or a blank page. Check the webmail process
+first, then nginx if the process is up but the browser still fails.
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    **Rav** - check that Rav is running and listening on port 3001:
+
+    ```bash
+    # Check the Rav service status
+    systemctl status rav
+    # Check recent Rav logs
+    journalctl -u rav -n 50
+    # Confirm Rav is responding on its local port
+    curl -v http://127.0.0.1:3001/
+    ```
+
+    If Rav is running but the browser still gets an error, check nginx:
+
+    ```bash
+    # Check nginx for proxy errors
+    journalctl -u nginx -n 50
+    ```
+
+    **Roundcube, SnappyMail, or Cypht** - these are served by PHP-FPM via nginx. Check both:
+
+    ```bash
+    # PHP-FPM status (service name varies by PHP version)
+    systemctl status "php$(php -r 'echo PHP_MAJOR_VERSION,".",PHP_MINOR_VERSION;')-fpm"
+    # Check nginx for fastcgi errors
+    journalctl -u nginx -n 50
+    ```
+
+    If PHP-FPM is running but the page is still broken, the issue is likely in nginx's fastcgi config. Check `/var/log/nginx/error.log` for the specific error.
+  </Tab>
+  <Tab value="Docker">
+    Only Rav is supported as the Docker webmail client. Check that the container is running:
+
+    ```bash
+    # Check the webmail container health
+    docker compose -f deploy/docker/docker-compose.yml ps webmail
+    # Check webmail logs for errors
+    docker compose -f deploy/docker/docker-compose.yml logs webmail
+    ```
+
+    If the container is not running, confirm the stack was started with `--profile rav`:
+
+    ```bash
+    # Start the webmail container with the rav profile
+    docker compose -f deploy/docker/docker-compose.yml --profile rav up -d webmail
+    ```
+  </Tab>
+</Tabs>
+
+## Login fails even with correct credentials
+
+Rav rejects a username and password you know are correct. Rav authenticates through the
+management daemon's `/auth/verify` endpoint, which proxies the check to Dovecot. If the
+management daemon is down, or Dovecot is not running, every login fails - including Radicale
+and FileBrowser. Confirm both the management daemon and Dovecot are running, then sign in
+again at `/`; the login succeeds once both are up.
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash
+    systemctl status naust dovecot
+    ```
+  </Tab>
+  <Tab value="Docker">
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml ps management mail
+    ```
+  </Tab>
+</Tabs>
+
+## Search returns no results
+
+Searching in Rav returns nothing, even for messages you can see. Rav builds a per-user
+full-text search index on first login, stored under `/home/user-data/rav/`, and a missing or
+corrupted index returns no results. Delete the affected user's subdirectory under
+`/home/user-data/rav/` so Rav rebuilds the index on that user's next login. After the user
+logs in again and repeats the search, results appear.
+
+## CalDAV/CardDAV does not sync after logging into Rav
+
+A DAV client returns an error (often HTTP 500) when syncing calendars or contacts. Radicale
+reads a per-user database that Rav creates on first login, so if the user has never logged
+into Rav, that database does not exist yet. Have the user log into Rav webmail once at `/`;
+after that first login, the DAV client syncs without error. See
+[Radicale - before you sync](/docs/services/radicale#before-you-sync) for the full sequence.

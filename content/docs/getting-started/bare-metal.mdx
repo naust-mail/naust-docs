@@ -1,0 +1,179 @@
+---
+title: Bare Metal Installation
+description: Install Naust directly on Ubuntu 26.04, 24.04, or 22.04.
+---
+
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+## Prerequisites
+
+- A fresh Ubuntu **26.04**, **24.04**, or **22.04** server
+- Root or sudo access
+- A public IP address assigned to the machine
+- Ports 25, 465, 587, 993, 80, 443, and 53 open
+- At least 512 MB RAM and 5 GB of free disk space (1 GB RAM recommended)
+
+<Callout type="warn">
+Install on a fresh machine. Running the installer on a server that already has Postfix,
+nginx, or other services configured may break your existing setup.
+</Callout>
+
+<Callout type="info">
+Ubuntu 26.04 is the current target. Ubuntu 24.04 is widely tested and stable.
+Ubuntu 22.04 is still supported but reaches end of life in April 2027.
+</Callout>
+
+## Installation
+
+<Steps>
+  <Step>
+    ### Clone the repository
+
+    ```bash
+    git clone https://github.com/naust-mail/naust.git
+    cd naust
+    ```
+  </Step>
+
+  <Step>
+    ### Run the installer
+
+    ```bash
+    sudo setup/install.sh
+    ```
+
+    The installer first asks which installation profile to use:
+
+    - **Recommended** - Rav, rspamd, restic, Beszel monitoring, external DNS, Radicale
+    - **Original** - Roundcube, SpamAssassin, duplicity, Munin monitoring, self-hosted DNS, Radicale, FileBrowser
+    - **Custom** - step through every setting yourself
+
+    Recommended and Original pre-fill every setting below - you still get a chance to review
+    and change anything before setup applies it. After the profile choice, the wizard asks for:
+
+    - **Email** - used to suggest a hostname
+    - **Hostname** - the mail server hostname, e.g. `mail.example.com`
+    - **Public IPv4** - your server's public IP address
+    - **IPv6** - optional, leave blank if your server does not have one
+    - **Timezone** - your server's timezone
+    - **Webmail client** - Rav (default), Roundcube, SnappyMail, Cypht, or none
+    - **Spam filter** - rspamd (default) or SpamAssassin
+    - **DNS mode** - self-hosted (this box is the nameserver) or external (Cloudflare, Route53, etc.)
+    - **Backup tool** - restic (default) or duplicity
+    - **FileBrowser** - install a web file manager (default: yes)
+    - **Monitoring** - none (default in Custom), Beszel, Netdata, or Munin
+    - **Optional features** - Radicale (CalDAV/CardDAV), ClamAV (antivirus)
+
+    Setup installs all packages, configures every service, and provisions a Let's Encrypt
+    certificate. Expect 5-15 minutes depending on your connection speed.
+  </Step>
+
+  <Step>
+    ### Create your first mail account
+
+    The installer prompts you to create an admin account at the end of setup. This account
+    gets admin access to the control panel.
+
+    If you miss the prompt or need to add more users later, use the admin panel at
+    `https://your-hostname/admin`.
+  </Step>
+
+  <Step>
+    ### Verify setup completed successfully
+
+    When setup finishes, you will see output like:
+
+    ```
+    -----------------------------------------------
+
+    Your Naust is running.
+
+    Please log in to the control panel for further instructions at:
+
+    https://mail.example.com/admin
+    ```
+
+    Open the URL in your browser and log in with the account you created.
+  </Step>
+
+  <Step>
+    ### Check system status
+
+    <Tabs items={['CLI', 'Admin panel']} groupId="health-check" persist>
+      <Tab value="CLI">
+        After setup completes, a `boxctl` alias is installed at `/usr/local/bin/naust`.
+        Use either form:
+
+        ```bash title="interactive health check"
+        sudo boxctl doctor
+        # or
+        sudo naust doctor
+        ```
+
+        This shows the status of every managed service at a glance. For a non-interactive
+        check (useful in scripts or monitoring):
+
+        ```bash title="non-interactive check"
+        sudo boxctl doctor --check
+        ```
+
+        Exits with a non-zero code if any service is degraded.
+      </Tab>
+      <Tab value="Admin panel">
+        Navigate to `https://your-hostname/admin` and go to **System > Status Checks**.
+
+        This page lists any DNS records you still need to set at your registrar,
+        certificate status, and whether all services are running correctly.
+      </Tab>
+    </Tabs>
+
+    Work through any reported issues until everything is green before sending mail.
+  </Step>
+</Steps>
+
+## Re-running setup
+
+To change settings or upgrade, run the installer again. You do not need the repo directory -
+the alias installed during first run works from anywhere:
+
+```bash
+sudo naust
+```
+
+Or from the repo directory:
+
+```bash
+sudo setup/install.sh
+```
+
+Setup reads your existing `/etc/naust.conf`, applies any changes, and restarts
+only the affected services. It is idempotent - completed steps are skipped via
+the setup state database at `/usr/local/lib/naust/setup-state.db`.
+
+## Configuration file
+
+Your settings are stored in `/etc/naust.conf`. The key options are:
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `PRIMARY_HOSTNAME` | *(required)* | The mail server hostname |
+| `PUBLIC_IP` | *(required)* | The server's public IPv4 address |
+| `PUBLIC_IPV6` | *(empty)* | Public IPv6 address, if available |
+| `WEBMAIL_CLIENT` | `rav` | `rav`, `roundcube`, `snappymail`, `cypht`, or `none` |
+| `SPAM_FILTER` | `rspamd` | `rspamd` or `spamassassin` |
+| `BACKUP_TOOL` | `restic` | `restic` or `duplicity` |
+| `DNS_MODE` | `self` | `self` or `external` |
+| `ENABLE_FILEBROWSER` | `true` | `true` or `false` |
+| `ENABLE_RADICALE` | `true` | `true` or `false` |
+| `ENABLE_CLAMAV` | `false` | `true` or `false` |
+| `TIMEZONE` | *(system default)* | Timezone string, e.g. `America/New_York` |
+
+To change a setting, edit `/etc/naust.conf` and re-run `sudo naust`.
+
+<Cards>
+  <Card title="Configuration reference" href="/docs/configuration/settings" description="All configuration keys explained in full." />
+  <Card title="Services" href="/docs/services/overview" description="What each optional service does and how to configure it." />
+</Cards>

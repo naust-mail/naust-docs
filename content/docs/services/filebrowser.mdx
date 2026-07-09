@@ -1,0 +1,104 @@
+---
+title: FileBrowser
+description: Web-based file manager for your mail storage directory. Optional, disabled by default.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+FileBrowser is an optional web-based file manager. It is disabled by default. Enable it with `ENABLE_FILEBROWSER=true`.
+
+Once enabled, it is accessible at `https://mail.example.com/files/`. Login uses your Naust mail credentials - the same username and password used for IMAP and webmail.
+
+Only admin users can log in. Non-admin mail users are rejected at the auth hook even with correct credentials.
+
+## What it gives you
+
+FileBrowser shows the contents of `/home/user-data/files/` - not the entire storage root. Each admin user sees their own subdirectory. You can upload, download, rename, delete, and share files through a browser interface without needing SSH.
+
+It is useful for:
+- Sharing large files that would be impractical to send over email
+- Downloading backups or logs without SSH
+- Giving yourself web access to static files hosted on the box
+
+It is not a mail management tool. It does not give you access to mailboxes, user databases, or server config.
+
+<Callout type="info">
+FileBrowser is memory-light compared to ClamAV, but it is another process to keep running and monitor. If you have no need for file sharing, leave it disabled.
+</Callout>
+
+## Enabling FileBrowser
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    Use `boxctl doctor` to enable it interactively:
+
+    ```bash
+    sudo boxctl doctor
+    ```
+
+    Navigate to **FileBrowser** and select "Enable FileBrowser".
+  </Tab>
+  <Tab value="Docker">
+    Set `ENABLE_FILEBROWSER=true` in `deploy/docker/.env`, then restart with the `filebrowser` profile:
+
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml \
+      --profile filebrowser \
+      up -d
+    ```
+
+    Include any other active profiles (e.g. `--profile rav`) in the same command.
+  </Tab>
+</Tabs>
+
+## How authentication works
+
+FileBrowser uses a hook-based auth mode rather than its own user database. When you log in, FileBrowser calls a hook script with your credentials. That script calls the management daemon's `/auth/verify` endpoint, which checks the credentials against Dovecot.
+
+If verification succeeds, the hook returns a scoped file path: each user's files are isolated to their own subdirectory inside `/home/user-data/files/`. The directory name is the SHA-256 hash of the user's email address, so no email addresses are visible in the filesystem.
+
+This means: if the management daemon is down, FileBrowser logins will fail.
+
+## Security
+
+- fail2ban monitors FileBrowser login failures and bans IPs after repeated attempts. The log is at `/var/log/filebrowser.log`.
+- The auth hook returns `hook.action=block` on bad credentials so FileBrowser returns a clean 403 - a non-zero exit would return a 500, which confuses fail2ban.
+- Files are served under `/files/` with `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff` set by nginx.
+- FileBrowser only has access to `/home/user-data/files/`. It cannot browse mailboxes or any other part of the storage root.
+
+## Troubleshooting
+
+### Can't log in even though credentials are correct
+
+Only admin users can log in; non-admin accounts are rejected at the auth hook. Check your
+user's privileges in the admin panel under **Mail > Users**.
+
+If you are an admin and still cannot log in, the management daemon is likely down -
+FileBrowser auth proxies through it:
+
+<Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal">
+    ```bash
+    systemctl status naust
+    systemctl status filebrowser
+    journalctl -u filebrowser -n 30
+    ```
+
+    You can also check whether FileBrowser is enabled through the management CLI:
+
+    ```bash
+    sudo /usr/local/lib/naust/management/core/cli.py filebrowser status
+    ```
+  </Tab>
+  <Tab value="Docker">
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml ps management filebrowser
+    docker compose -f deploy/docker/docker-compose.yml logs filebrowser
+    ```
+  </Tab>
+</Tabs>
+
+### Files uploaded by one admin are not visible to another
+
+Each admin has their own isolated directory. There is no shared space between accounts by design.

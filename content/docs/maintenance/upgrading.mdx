@@ -1,0 +1,85 @@
+---
+title: Upgrading
+description: Updating your Naust installation to a newer version of this fork.
+---
+
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+## Upgrading to a newer version
+
+<Tabs items={['Bare metal (boxctl)', 'Bare metal (manual)', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal (boxctl)">
+    `boxctl update` fetches the latest release from GitHub and re-runs setup automatically.
+    Setup is idempotent - it reads your existing `/etc/naust.conf`, migrates any schema
+    changes, and restarts only what needs updating.
+
+    ```bash
+    sudo boxctl update
+    ```
+
+    Verify afterwards:
+
+    ```bash
+    sudo boxctl doctor --check
+    ```
+
+    Exits 0 if all services are healthy.
+  </Tab>
+  <Tab value="Bare metal (manual)">
+    Clone the latest release into a temporary directory and run setup from there:
+
+    ```bash
+    git clone --depth 1 https://github.com/naust-mail/naust.git /tmp/naust
+    cd /tmp/naust
+    sudo setup/install.sh
+    ```
+
+    Verify afterwards:
+
+    ```bash
+    sudo boxctl doctor --check
+    ```
+
+    Exits 0 if all services are healthy.
+  </Tab>
+  <Tab value="Docker">
+    Pull the new images and restart the stack. Include whatever `--profile` flags match
+    your active services:
+
+    ```bash
+    git pull
+    docker compose -f deploy/docker/docker-compose.yml \
+      --profile rav \
+      up --build -d
+    ```
+
+    Verify:
+
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml ps
+    ```
+
+    All containers should show `healthy`.
+  </Tab>
+</Tabs>
+
+## Dovecot 2.3 to 2.4
+
+If your existing bare-metal install was on Ubuntu 22.04 with Dovecot 2.3, re-running
+setup handles the migration automatically. The breaking changes (BOOLLIST plugin syntax,
+removed `plugin {}` blocks, sieve_script blocks, SSL directive renames) are all handled
+by the `dovecot` install component (`setup/components/defs/dovecot.py`).
+
+No manual intervention is required - just run `sudo naust` after pulling.
+
+## Migration guides
+
+If you are switching between this fork and upstream Mail-in-a-Box, see the dedicated
+migration pages:
+
+- [Migrating from upstream](/docs/maintenance/migration-from-upstream) - moving a
+  standard MIAB install to this fork
+- [Migrating back to upstream](/docs/maintenance/migration-to-upstream) - moving this
+  fork back to standard MIAB

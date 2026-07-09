@@ -1,0 +1,186 @@
+---
+title: Docker Installation
+description: Deploy Naust with Docker Compose on any Linux host.
+---
+
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+## Prerequisites
+
+- Docker Engine 24+ and the `docker compose` plugin installed
+- Git
+- A public server with ports 25, 465, 587, 993, 80, 443, and 53 available
+- At least 512 MB RAM and 5 GB of free disk space
+
+<Callout type="info">
+Docker Desktop on macOS or Windows is fine for local testing, but production deployments
+need a Linux server with a real public IP.
+</Callout>
+
+## Installation
+
+<Steps>
+  <Step>
+    ### Clone the repository
+
+    ```bash
+    git clone https://github.com/naust-mail/naust.git
+    cd naust
+    ```
+  </Step>
+
+  <Step>
+    ### Run the Docker setup wizard
+
+    The wizard collects your configuration, writes `deploy/docker/.env`, and prints the
+    exact `docker compose` command to run.
+
+    ```bash
+    python3 setup/boxctl docker
+    ```
+
+    You will be asked for:
+    - Your mail server hostname (e.g. `mail.example.com`)
+    - Your server's public IPv4 address
+    - Whether to add IPv6
+    - DNS mode (self-hosted or external)
+    - Webmail client (Rav or none)
+    - Optional services: FileBrowser, Radicale (CalDAV/CardDAV), Munin monitoring
+    - Backup tool (restic or duplicity)
+    - Port profile (development ports or standard production ports)
+
+    When the wizard finishes, it prints the compose command you need. Copy it - you will
+    run it in the next step.
+
+    <Callout type="info">
+    Re-run `python3 setup/boxctl docker` at any time to update your configuration. It
+    loads your existing `.env` and lets you change any setting. Custom keys you have added
+    manually to the file are preserved.
+    </Callout>
+  </Step>
+
+  <Step>
+    ### Start the stack
+
+    Run the command the wizard printed. It will look something like this (your profile
+    flags will vary based on what you selected):
+
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml \
+      --profile rav \
+      --profile radicale \
+      --profile filebrowser \
+      up --build
+    ```
+
+    The `--build` flag is required on first run to build the images. Subsequent starts
+    can omit it.
+
+    <Callout type="warn">
+    Profile flags must match what you have enabled in your `.env`. If you set
+    `ENABLE_RADICALE=true` in `.env` but omit `--profile radicale`, the Radicale
+    container will not start. The wizard handles this automatically - use the command
+    it printed.
+    </Callout>
+  </Step>
+
+  <Step>
+    ### Verify the stack is running
+
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml ps
+    ```
+
+    All core containers (`naust-dns`, `naust-redis`, `naust-rspamd`, `naust-mail`,
+    `naust-management`, `naust-nginx`) should show `healthy`. Optional containers appear
+    only if you included their profile.
+
+    If any container is stuck in `starting`, wait another 30 seconds and check again -
+    the mail container has a long start period while Postfix and Dovecot initialise.
+  </Step>
+
+  <Step>
+    ### Open the admin panel
+
+    Navigate to `https://your-hostname/admin` in your browser. You will be prompted to
+    create your first admin account on first login.
+
+    On first run, the TLS certificate is self-signed. Your browser will warn you - this
+    is expected. Accept the exception, log in, and use **System > Status Checks** to
+    provision a Let's Encrypt certificate.
+  </Step>
+</Steps>
+
+## Port configuration
+
+The wizard offers two port profiles:
+
+| Profile | HTTP | HTTPS | SMTP | DNS |
+|---------|------|-------|------|-----|
+| Development | 8080 | 8443 | 2525 | 5354 |
+| Production | 80 | 443 | 25 | 53 |
+
+Development ports avoid conflicts with other services and do not require root. Use
+production ports on a dedicated mail server.
+
+To switch from development to production ports later, re-run the wizard and select
+"Production":
+
+```bash
+python3 setup/boxctl docker
+```
+
+## Optional services and profiles
+
+Optional services use Docker Compose profiles. Each optional service needs two things
+to run: the env var set correctly in `.env`, and the `--profile` flag passed to
+`docker compose`.
+
+| Service | Env var | Profile flag |
+|---------|---------|--------------|
+| Rav webmail | `WEBMAIL_CLIENT=rav` | `--profile rav` |
+| FileBrowser | `ENABLE_FILEBROWSER=true` | `--profile filebrowser` |
+| Radicale (CalDAV/CardDAV) | `ENABLE_RADICALE=true` | `--profile radicale` |
+| Munin monitoring | *(no env var required)* | `--profile monitoring` |
+| ClamAV antivirus | `ENABLE_CLAMAV=true` | `--profile clamav` |
+
+The wizard writes the correct env vars and prints the correct profile flags. If you
+manually edit `.env`, make sure your compose command matches.
+
+## Upgrading
+
+To pull the latest code and rebuild:
+
+```bash
+git pull
+docker compose -f deploy/docker/docker-compose.yml \
+  --profile rav \
+  up --build -d
+```
+
+Add whatever `--profile` flags match your active services.
+
+## Stopping and restarting
+
+```bash
+# Stop without removing containers or volumes
+docker compose -f deploy/docker/docker-compose.yml down
+
+# Start again (no rebuild needed unless code changed)
+docker compose -f deploy/docker/docker-compose.yml \
+  --profile rav \
+  up -d
+```
+
+<Callout type="warn">
+Never use `docker compose down -v`. The `-v` flag removes all named volumes, including
+`storage` (all user mail and data) and `redis-data` (rspamd Bayes and greylisting history).
+This is unrecoverable without a backup. Plain `docker compose down` without `-v` is safe.
+</Callout>
+
+<Cards>
+  <Card title="Docker stack reference" href="/docs/reference/docker-ops" description="Container names, ports, profiles, and operational commands." />
+  <Card title="Configuration reference" href="/docs/configuration/settings" description="All .env keys explained." />
+</Cards>
