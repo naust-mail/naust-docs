@@ -12,7 +12,7 @@
     "@paper-design/shaders-react": "^0.0.76",
     "@orama/orama": "^3.1.18",
     "@xyflow/react": "^12.11.2",
-    "fumadocs-core": "^14.7.7",
+    "fumadocs-core": "^16.11.1",
     "fumadocs-mdx": "^11.10.1",
     "fumadocs-ui": "^14.7.7",
     "lucide-react": "^0.475.0",
