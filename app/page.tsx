@@ -1,7 +1,20 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ParticleBackground } from './components/ParticleBackground';
 import { AdminPreview } from './components/AdminPreview';
 import { DocsIcon, GitHubIcon } from './components/icons';
+import { baseUrl, siteName } from './site';
+
+// Homepage gets its own descriptive title (absolute, so it is not suffixed by
+// the layout template) and a canonical URL pointing at the site root.
+export const metadata: Metadata = {
+  title: {
+    absolute: `${siteName} - Self-hosted email server`,
+  },
+  alternates: {
+    canonical: baseUrl,
+  },
+};
 
 const FEATURES = [
   { title: 'PHP-free by default',   desc: 'Rav is Rust, FileBrowser is Go, Radicale is Python. The whole non-mail stack, rebuilt without it.' },
@@ -63,7 +76,7 @@ export default function HomePage() {
 
           <div className="flex flex-wrap gap-3">
             <Link
-              href="/docs/getting-started"
+              href="/docs/getting-started/introduction"
               className="rounded-full bg-indigo-500 px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-900/50 transition-colors hover:bg-indigo-400"
             >
               Get Started
@@ -127,7 +140,7 @@ export default function HomePage() {
             </div>
             <div className="mt-8">
               <Link
-                href="/docs/getting-started"
+                href="/docs/getting-started/introduction"
                 className="rounded-full bg-indigo-500 px-5 py-2 text-sm font-semibold text-white shadow-md transition-colors hover:bg-indigo-400"
               >
                 Read the guide

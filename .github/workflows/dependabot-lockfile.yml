@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   fix-lockfile:
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -34,7 +34,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
 
       - name: Regenerate lockfile
-        run: bun install
+        run: bun install --ignore-scripts
 
       - name: Commit lockfile if changed
         run: |

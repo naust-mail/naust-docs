@@ -1,6 +1,87 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+
+@source '../node_modules/fumadocs-ui/dist/**/*.js';
+@source '../content/**/*.{md,mdx}';
+
+/* Map the next/font CSS variables onto Tailwind's font-sans / font-mono. */
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+/*
+ * Brand indigo palette. `--color-fd-*` are the single source of truth, read
+ * directly by Fumadocs 16 / Tailwind v4. Translucent variants are expressed
+ * with color-mix() at the point of use (see the step 3 rebuild).
+ */
+:root {
+  /*
+   * Widen the whole centered layout so the content column fills more of the
+   * viewport. Font size is untouched - this only lengthens the line measure and
+   * trims the empty side margins. Default is 97rem.
+   */
+  --fd-layout-width: 108rem;
+
+  --color-fd-background: hsl(0 0% 100%);
+  --color-fd-foreground: hsl(240 10% 3.9%);
+  --color-fd-muted: hsl(240 4.8% 95.9%);
+  --color-fd-muted-foreground: hsl(240 3.8% 46.1%);
+  --color-fd-popover: hsl(0 0% 100%);
+  --color-fd-popover-foreground: hsl(240 10% 3.9%);
+  --color-fd-card: hsl(0 0% 100%);
+  --color-fd-card-foreground: hsl(240 10% 3.9%);
+  --color-fd-border: hsl(240 5.9% 90%);
+  --color-fd-primary: hsl(239 84% 67%);
+  --color-fd-primary-foreground: hsl(0 0% 100%);
+  --color-fd-secondary: hsl(240 4.8% 95.9%);
+  --color-fd-secondary-foreground: hsl(240 5.9% 10%);
+  --color-fd-accent: hsl(239 84% 95%);
+  --color-fd-accent-foreground: hsl(239 84% 30%);
+  --color-fd-ring: hsl(239 84% 67%);
+}
+
+/*
+ * Softened indigo for dark mode. Light-mode's 84% saturation is eye-burning on
+ * a dark surface, where primary drives the active sidebar item, active TOC
+ * entry and section accent. Lower saturation + a touch more lightness makes it
+ * glow instead of buzz. Light mode keeps its punchy value.
+ */
+.dark {
+  --color-fd-background: hsl(240 5% 8%);
+  --color-fd-foreground: hsl(240 5% 96%);
+  --color-fd-muted: hsl(240 5% 12%);
+  --color-fd-muted-foreground: hsl(240 5% 58%);
+  --color-fd-popover: hsl(240 5% 10%);
+  --color-fd-popover-foreground: hsl(240 5% 88%);
+  --color-fd-card: hsl(240 5% 10%);
+  --color-fd-card-foreground: hsl(240 5% 96%);
+  --color-fd-border: hsl(240 4% 16%);
+  --color-fd-primary: hsl(238 60% 74%);
+  --color-fd-primary-foreground: hsl(0 0% 100%);
+  --color-fd-secondary: hsl(240 5% 14%);
+  --color-fd-secondary-foreground: hsl(240 5% 95%);
+  --color-fd-accent: hsl(239 12% 16%);
+  --color-fd-accent-foreground: hsl(0 0% 93%);
+  --color-fd-ring: hsl(238 60% 74%);
+}
+
+/*
+ * Flush-left sidebar. Fumadocs 16's sidebar <aside> is w-full across its grid
+ * area, which spans the left centering gutter PLUS the 268px sidebar column - so
+ * its bg-fd-card full-bleeds into the gutter and reads as a fat slab. The content
+ * column is already centered in the viewport; only the sidebar is wrong. Pinning
+ * the aside to --fd-sidebar-width makes it a clean panel flush at the left edge
+ * (it is absolute inset-s-0), and the freed gutter becomes breathing room before
+ * the centered content. One property, no grid surgery. Scoped to md+ (mobile keeps
+ * the full-width drawer).
+ */
+@media (min-width: 48rem) {
+  #nd-sidebar {
+    width: var(--fd-sidebar-width) !important;
+  }
+}
 
 @layer base {
   :root {
@@ -15,132 +96,10 @@
     font-family: var(--font-mono), ui-monospace, monospace !important;
   }
 
-  /* Allow inline code to wrap inside table cells */
+  /*  Stronger heading treatment: */
+  .prose h1, .prose h2, .prose h3 { letter-spacing: -0.02em; }
+
+  /* Allow inline code to wrap inside table cells: */
   .prose td :not(pre) > code,
-  .prose th :not(pre) > code {
-    white-space: normal;
-  }
-
-  /* Stronger heading treatment */
-  .prose h1, .prose h2, .prose h3 {
-    font-weight: 700;
-    letter-spacing: -0.02em;
-  }
-
-  /* Code blocks inside callouts */
-  [data-callout] figure.fd-codeblock {
-    margin-top: 0.75rem;
-    margin-bottom: 0;
-    border-color: rgb(0 0 0 / 0.1);
-  }
-
-  [data-callout] figure.fd-codeblock { background: rgb(255 255 255 / 0.35); }
-
-  .dark [data-callout] figure.fd-codeblock {
-    border-color: rgb(255 255 255 / 0.08);
-    background: rgb(0 0 0 / 0.2);
-  }
-
-  /* Inline code inside callouts - frosted pill */
-  [data-callout] :not(pre) > code {
-    background: rgb(255 255 255 / 0.25) !important;
-    border-color: rgb(0 0 0 / 0.1) !important;
-    color: hsl(var(--fd-foreground) / 0.75) !important;
-  }
-
-  .dark [data-callout] :not(pre) > code {
-    background: rgb(255 255 255 / 0.1) !important;
-    border-color: rgb(255 255 255 / 0.15) !important;
-    color: hsl(var(--fd-foreground) / 0.75) !important;
-  }
-
-  /* Inline code pill */
-  .prose :not(pre) > code {
-    background: rgb(99 102 241 / 0.07);
-    color: #6366f1;
-    border: 1px solid rgb(99 102 241 / 0.15);
-    border-radius: 0.3rem;
-    padding: 0.1em 0.4em;
-    font-size: 0.85em;
-    white-space: nowrap;
-  }
-
-  .dark .prose :not(pre) > code {
-    background: rgb(99 102 241 / 0.1);
-    color: #a5b4fc;
-    border-color: rgb(99 102 241 / 0.18);
-  }
-
-  /* Tables */
-  .prose :where(table):not(:where([class~="not-prose"] *)) {
-    border: 1px solid hsl(var(--fd-border) / 1);
-    border-radius: 0.5rem;
-    overflow: hidden;
-    background: hsl(var(--fd-card) / 1);
-  }
-
-  .prose :where(thead):not(:where([class~="not-prose"] *)) {
-    background: transparent;
-    border-bottom: 1px solid hsl(var(--fd-border) / 1);
-  }
-
-  .prose :where(thead th):not(:where([class~="not-prose"] *)) {
-    color: hsl(var(--fd-muted-foreground));
-    font-weight: 600;
-    font-size: 0.75rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    border: none;
-    padding-bottom: 0.75rem;
-  }
-
-  .prose :where(tbody tr):not(:where([class~="not-prose"] *)) {
-    border-bottom: 1px solid hsl(var(--fd-border) / 0.4);
-    background: transparent;
-  }
-
-
-  .prose :where(tbody tr):not(:where([class~="not-prose"] *)):last-child {
-    border-bottom: none;
-  }
-
-  .prose :where(tbody tr):not(:where([class~="not-prose"] *)):hover {
-    background: hsl(var(--fd-muted) / 0.5);
-  }
-
-  .prose :where(td, th):not(:where([class~="not-prose"] *)) {
-    border: none;
-    padding: 0.75rem 1rem;
-    vertical-align: middle;
-  }
-
-  /* Inline code inside tables - no pill, just styled text */
-  .prose td :not(pre) > code,
-  .prose th :not(pre) > code {
-    background: none !important;
-    border: none !important;
-    color: hsl(var(--fd-primary)) !important;
-    padding: 0 !important;
-    font-size: 0.8em;
-    white-space: normal;
-  }
-
-  /* Tabs */
-  [role="tablist"] {
-    background: rgb(99 102 241 / 0.05) !important;
-    border-bottom: 1px solid hsl(var(--fd-border));
-  }
-
-  [role="tab"][data-state="active"] {
-    color: hsl(var(--fd-primary)) !important;
-  }
-
-  /* Blockquote */
-  .prose blockquote {
-    border-left-color: rgb(99 102 241 / 0.5);
-    background: rgb(99 102 241 / 0.05);
-    border-radius: 0 0.375rem 0.375rem 0;
-    padding: 0.75rem 1rem;
-    color: hsl(var(--fd-muted-foreground));
-  }
+  * .prose th :not(pre) > code { white-space: normal; }
 }

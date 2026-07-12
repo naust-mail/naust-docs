@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { DocsPage, DocsBody, DocsTitle, DocsDescription } from 'fumadocs-ui/page';
 import defaultMdxComponents from 'fumadocs-ui/mdx';
 import { source } from '@/app/source';
+import { baseUrl } from '@/app/site';
 
 type Props = {
   params: Promise<{ slug?: string[] }>;
@@ -41,8 +42,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const page = source.getPage(slug);
   if (!page) notFound();
 
+  const url = `${baseUrl}${page.url}`;
   return {
     title: page.data.title,
     description: page.data.description,
+    alternates: {
+      canonical: url,
+    },
+    openGraph: {
+      url,
+      title: page.data.title,
+      description: page.data.description,
+    },
   };
 }

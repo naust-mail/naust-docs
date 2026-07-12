@@ -9,7 +9,7 @@ export default defineConfig({
     rehypeCodeOptions: {
       themes: {
         light: 'github-light',
-        dark: 'catppuccin-mocha',
+        dark: 'tokyo-night',
       },
     },
   },
