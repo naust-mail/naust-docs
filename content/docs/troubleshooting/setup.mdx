@@ -52,3 +52,22 @@ sudo fail2ban-client set <jail-name> unbanip <your-ip>
 ```
 
 Common jail names: `postfix`, `dovecot`, `nginx-http-auth`, `recidive`.
+
+---
+
+## Admin login returns "429 Too Many Requests"
+
+The admin login stops accepting attempts and returns HTTP 429 instead of a normal success or
+password rejection. nginx rate-limits the login endpoint to bound the cost of a login flood, so
+a burst of rapid attempts - a retry script, or several people behind one office IP signing in at
+the same moment - can trip it. Normal use does not: a short burst is allowed before throttling
+begins.
+
+This is not a firewall ban. Only the login endpoint is throttled, and the limit refills
+continuously, so waiting a few seconds and retrying is enough to get back in. Your IP is not
+blocked and there is nothing to unban.
+
+On bare metal, sustained throttling escalates: the `nginx-ratelimit` fail2ban jail bans an IP
+that keeps hitting the limit, which puts you in the fail2ban case above (unban it the same way).
+In Docker, fail2ban does not run, so the nginx throttle is the only backstop - there is no ban to
+clear, just wait out the limit.

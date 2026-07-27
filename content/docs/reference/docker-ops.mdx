@@ -21,7 +21,7 @@ These run on every `docker compose up`:
 | `redis` | `naust-redis` | Redis - required by rspamd |
 | `rspamd` | `naust-rspamd` | Spam filtering, DKIM, DMARC, greylisting |
 | `mail` | `naust-mail` | Postfix + Dovecot |
-| `management` | `naust-management` | Flask management daemon |
+| `management` | `naust-management` | managerd + helperd (Go control plane), managerd on port 10223 |
 | `nginx` | `naust-nginx` | Reverse proxy and web server |
 
 ## Optional containers (profiles)

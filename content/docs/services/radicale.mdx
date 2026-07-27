@@ -49,6 +49,6 @@ The correct format:
 
 ## Authentication
 
-Radicale authenticates against the management daemon's `/auth/verify` endpoint, which proxies to Dovecot. The same username and password used for IMAP and webmail also work for CalDAV/CardDAV. There is no separate Radicale user management.
+Radicale authenticates against the management daemon's `/internal/auth/verify` endpoint, which proxies to Dovecot. The same username and password used for IMAP and webmail also work for CalDAV/CardDAV. There is no separate Radicale user management.
 
 If Radicale logins are failing for all users, check that the management daemon is running - Radicale cannot authenticate without it.

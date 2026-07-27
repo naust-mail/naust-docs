@@ -1,0 +1,142 @@
+---
+title: Quickstart
+description: Run a working JMAP server in one file and speak JMAP to it.
+---
+
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Requires Go 1.24+. To run the example below, clone
+[naust-mail/naust-jmap](https://github.com/naust-mail/naust-jmap). To use the runtime in your own
+module instead:
+
+```sh
+go get github.com/naust-mail/naust-jmap/core@v0.1.0
+```
+
+<Callout type="info">
+Tagged at v0.1.0 (pre-1.0, breaking changes may still land in minor bumps). Each module tags
+independently - pin `drivers/sqlite`, `datatypes/mail`, or `capabilities/websocket` the same way
+if you import them directly.
+</Callout>
+
+## The server
+
+[`examples/quickstart`](https://github.com/naust-mail/naust-jmap/blob/main/examples/quickstart/main.go)
+registers a `Todo` datatype and derives `/get`, `/changes`, `/set`, `/copy`, `/query`,
+`/queryChanges` from its descriptor - no per-type handlers written:
+
+```go
+// Persistence: the in-memory backend and its in-process lease manager.
+// Swap these two lines for a real driver module (e.g. drivers/sqlite)
+// and the rest is unchanged.
+be := memory.New()
+db := objectdb.New(be, lease.NewInProcess(be))
+
+// Authentication: a demo user list with argon2id-hashed passwords. Real
+// embedders implement auth.Authenticator against their own credential
+// store, verifying a token per request rather than a password.
+users := demoauth.New(demoauth.Default())
+users.AddUser("demo@example.com", "demo", "Ademo")
+
+// The datatype, described as data. Indexed feeds /query planning,
+// Default fills creates and null patches.
+todo := &descriptor.Type{
+    Name:       "Todo",
+    Capability: "urn:example:todo",
+    Properties: map[string]descriptor.Property{
+        "title": {Kind: descriptor.KindString, Indexed: true},
+        "done":  {Kind: descriptor.KindBool, Indexed: true, Default: json.RawMessage(`false`)},
+        "notes": {Kind: descriptor.KindString},
+    },
+}
+
+proc := runtime.NewProcessor()
+core := runtime.DefaultCoreCapabilities()
+runtime.RegisterStandardType(proc, db, todo, core)
+
+srv, _ := runtime.NewServer(users, proc, "http://localhost:8080", core)
+srv.Capability("urn:example:todo").Advertise(struct{}{}, struct{}{}).Err()
+
+// Binary data (RFC 8620 section 6): upload/download endpoints and Blob/copy.
+srv.EnableBlobs(db, kvstore.New(be))
+
+// Push (RFC 8620 section 7): live StateChange events on the event-source
+// endpoint. A nil subscription store and sender skips PushSubscription
+// webhooks, which only make sense with a real push service to POST to.
+srv.EnablePush(db, notify.NewInProcess(), nil, nil)
+
+http.ListenAndServe("localhost:8080", srv)
+```
+
+(Error handling on each call is elided above for brevity; the real file - linked below - checks
+every one and calls `log.Fatal`.)
+
+## Run it
+
+```sh
+go run ./examples/quickstart
+
+# session resource - lists accounts, capabilities, and the API URL
+curl -su demo@example.com:demo http://localhost:8080/.well-known/jmap
+
+# create a Todo, query for it, fetch it - one request, one round trip
+curl -su demo@example.com:demo http://localhost:8080/api \
+  -H 'Content-Type: application/json' -d '{
+    "using": ["urn:ietf:params:jmap:core", "urn:example:todo"],
+    "methodCalls": [
+      ["Todo/set", {"accountId": "Ademo", "create":
+        {"t1": {"title": "try JMAP"}}}, "0"],
+      ["Todo/query", {"accountId": "Ademo", "filter":
+        {"done": false}, "sort": [{"property": "title"}]}, "1"],
+      ["Todo/get", {"accountId": "Ademo",
+        "#ids": {"resultOf": "1", "name": "Todo/query", "path": "/ids"}}, "2"]
+    ]
+  }'
+```
+
+<Accordions type="single">
+<Accordion title="Expected output">
+
+```json
+{
+  "methodResponses": [
+    ["Todo/set", {
+      "accountId": "Ademo",
+      "oldState": "0",
+      "newState": "1",
+      "created": {
+        "t1": { "id": "N06FRYDWWN3TBMN3KW7GKZQ5KFW", "done": false }
+      }
+    }, "0"],
+    ["Todo/query", {
+      "accountId": "Ademo",
+      "queryState": "e670bb65e27aeec8",
+      "canCalculateChanges": false,
+      "position": 0,
+      "ids": ["N06FRYDWWN3TBMN3KW7GKZQ5KFW"],
+      "limit": 500
+    }, "1"],
+    ["Todo/get", {
+      "accountId": "Ademo",
+      "state": "1",
+      "list": [
+        { "id": "N06FRYDWWN3TBMN3KW7GKZQ5KFW", "title": "try JMAP", "done": false }
+      ],
+      "notFound": []
+    }, "2"]
+  ],
+  "sessionState": "15a24af68daa"
+}
+```
+
+</Accordion>
+</Accordions>
+
+Same mechanism covers patches (`Todo/set` `update`), sync (`Todo/changes`), and query windowing
+(`position`, `anchor`, `limit`) - none of it specific to `Todo`.
+
+## Next
+
+- [Architecture](/naust-jmap/architecture) - the module layout and provider interfaces `Todo` sits on
+- [Mail](/naust-jmap/mail) - a persistent server instead of the in-memory example

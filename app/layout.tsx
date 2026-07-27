@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { Geist, JetBrains_Mono } from 'next/font/google';
-import { RootProvider } from 'fumadocs-ui/provider/next';
 import './globals.css';
 import { baseUrl, siteName, siteDescription } from '@/app/site';
+import { AppSearchProvider } from '@/app/search-provider';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-geist-sans' });
 const jetbrainsMono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-geist-mono' });
@@ -41,12 +41,7 @@ export default function RootLayout({ children }: Props) {
   return (
     <html lang="en" suppressHydrationWarning className={`${geist.variable} ${jetbrainsMono.variable}`}>
       <body className="font-sans">
-        <RootProvider
-          theme={{ defaultTheme: 'dark' }}
-          search={{ options: { type: 'static' } }}
-        >
-            {children}
-        </RootProvider>
+        <AppSearchProvider>{children}</AppSearchProvider>
       </body>
     </html>
   );

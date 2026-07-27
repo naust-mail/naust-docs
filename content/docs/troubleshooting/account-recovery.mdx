@@ -5,25 +5,28 @@ description: Recover from a lost password, lost TOTP device, lost passkey, or a 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-Every fix here runs from a root shell on the host. The recovery CLI talks to the management
-daemon, so the daemon must be running. It is root-only because it reads the daemon's API key
-from `/var/lib/naust/api.key`.
+Every fix here runs from a root shell on the host with `boxctl recover`. These commands write
+directly to the control database and re-execute themselves as the `naust` user, so run them with
+`sudo`. They do not depend on the admin panel or on the management daemon being reachable, which is
+what makes them a break-glass path when the panel itself is down.
+
+Each command that changes an account asks you to **retype the exact account email** to confirm.
 
 ```bash
 # Confirm at least one admin account still exists
-sudo /usr/local/lib/naust/management/core/cli.py user admins
+sudo boxctl recover list-admins
 ```
 
-If that command prints nothing, the daemon may be down rather than the account missing. See
-[Service checks](/docs/troubleshooting/services) first.
+This lists every admin and its MFA state. If it prints no admins, see
+[No admin accounts remain](#no-admin-accounts-remain).
 
 ## You forgot your admin password
 
 The admin panel rejects your password at `/admin`. Reset it from the host, then sign in at
-`/admin` with the new password:
+`/admin` with the new password. The reset also signs out any active sessions for the account:
 
 ```bash
-sudo /usr/local/lib/naust/management/core/cli.py user password you@example.com
+sudo boxctl recover password you@example.com
 ```
 
 <Callout type="warn">
@@ -50,76 +53,51 @@ sudo fail2ban-client unban <your-ip>
 The login page responds again once the ban is lifted. If bans keep recurring, the password
 reset from the step above will stop the failed-attempt loop.
 
-## Your TOTP device is lost
+## Your TOTP device or passkey is lost
 
-The authenticator app or device holding your TOTP secret is gone, but your password
-still works.
+Your second factor is gone - a lost authenticator app, or a passkey that no longer works - but
+your password still works. Passkeys are also invalidated if the admin panel hostname changed,
+since they are bound to `PRIMARY_HOSTNAME`.
 
-### Remove only the lost device
-
-List what's enrolled and remove just the lost device, keeping any other MFA intact:
-
-```bash title="list enrolled devices and remove by id"
-sudo /usr/local/lib/naust/management/core/cli.py user mfa show you@example.com
-sudo /usr/local/lib/naust/management/core/cli.py user mfa disable you@example.com <id>
-```
-
-Sign in at `/admin`; your remaining MFA methods still apply.
-
-### Clear all MFA
-
-If you don't have a device id, or you want to clear MFA entirely, this removes every
-method on the account, not just TOTP. The account becomes password-only until you
-re-enroll:
+Command-line recovery clears **all** second factors on the account at once, leaving it
+password-only until you re-enroll:
 
 ```bash
-sudo /usr/local/lib/naust/management/core/cli.py user mfa disable you@example.com
+sudo boxctl recover mfa-disable you@example.com
 ```
 
-Sign in at `/admin` with your password alone, then [re-enroll your MFA](/docs/configuration/two-factor-auth) from the admin panel.
+Sign in at `/admin` with your password alone, then [re-enroll your MFA](/docs/configuration/two-factor-auth)
+from the admin panel.
 
-## Your passkey no longer works
-
-The passkey prompt fails, or no passkey is offered, even though one was registered. Either the
-authenticator is lost, or the admin panel hostname changed - passkeys are bound to
-`PRIMARY_HOSTNAME`, so moving the admin panel to a different hostname invalidates every
-registered passkey and users must re-register.
-
-Remove the passkey from the host, which clears all MFA on the account including TOTP and leaves
-it password-only until you re-enroll:
-
-```bash
-sudo /usr/local/lib/naust/management/core/cli.py user mfa disable you@example.com
-```
-
-Sign in at `/admin` with your password, then register a new passkey. The new passkey
-authenticates on the next login.
-
-<Callout type="warn">
-This clears TOTP as well as the passkey. [Re-enroll your MFA](/docs/configuration/two-factor-auth)
-as soon as you log back in, or the account stays protected by password alone.
+<Callout type="info">
+To remove a single lost device while keeping your other factors, do it from the admin panel under
+your account's two-factor settings while you can still log in. `boxctl recover mfa-disable` is the
+all-or-nothing fallback for when you cannot.
 </Callout>
 
 ## No admin accounts remain
 
-No one can administer the box: `user admins` prints nothing, but the daemon is up. The last
-admin had its privilege revoked, or the admin account was archived.
+No one can administer the box: `list-admins` prints nothing. The last admin had its privilege
+revoked, or the admin account was archived.
 
 ### Promote an existing mailbox
 
 If the box still has a normal mail user, grant it admin:
 
 ```bash
-sudo /usr/local/lib/naust/management/core/cli.py user make-admin you@example.com
+sudo boxctl recover make-admin you@example.com
 ```
 
-### No usable account exists
+It can then sign in at `/admin`, and `boxctl recover list-admins` now lists it.
 
-Create the account first, then promote it:
+### No account exists at all
+
+With no admin account on the box, the first-admin bootstrap becomes available again. Mint a fresh
+setup code and create an admin through the web UI:
 
 ```bash
-sudo /usr/local/lib/naust/management/core/cli.py user add you@example.com
-sudo /usr/local/lib/naust/management/core/cli.py user make-admin you@example.com
+sudo boxctl bootstrap
 ```
 
-After either path, `user admins` now lists the account, and it can sign in at `/admin`.
+Open the printed `https://your-hostname/admin/setup?code=...` URL and create the account. See
+[boxctl bootstrap](/docs/reference/boxctl#boxctl-bootstrap) for details.

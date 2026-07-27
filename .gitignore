@@ -19,3 +19,11 @@ next-env.d.ts
 # misc
 .DS_Store
 *.log
+
+# Private agent instructions (auto-loaded locally, never committed)
+/[A-Z]*.md
+
+# hidden folders
+.[a-zA-Z0-9]*/
+.[a-zA-Z0-9]*/**/*
+!.github/

@@ -1,0 +1,21 @@
+---
+title: Naust JMAP
+description: A Go runtime for building JMAP servers. Mail is the flagship plugin, not the whole product.
+---
+
+A runtime, not a mail server: give it object types, storage, auth, search, and delivery, and it
+executes the JMAP protocol. Mail is the flagship plugin, not the whole product.
+
+Apache-2.0, published separately from Naust at
+[github.com/naust-mail/naust-jmap](https://github.com/naust-mail/naust-jmap).
+
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+<Cards>
+  <Card title="Quickstart" href="/naust-jmap/quickstart" description="Run a server and speak JMAP to it." />
+  <Card title="Architecture" href="/naust-jmap/architecture" description="Module layout and pluggable providers." />
+  <Card title="Mail" href="/naust-jmap/mail" description="The RFC 8621 module and its design calls." />
+  <Card title="Auth" href="/naust-jmap/auth" description="Implementing auth.Authenticator - password, token, and more." />
+  <Card title="Fleet" href="/naust-jmap/fleet" description="Running more than one instance against shared Postgres." />
+  <Card title="Reference" href="/naust-jmap/reference" description="Method-by-method RFC support status." />
+</Cards>

@@ -49,17 +49,19 @@ start unless Redis is running, so check Redis first.
 ## Cannot log in to the admin panel
 
 The admin panel at `/admin` returns 401 or the login fails. The management daemon must be
-running and reachable on port 10222 (localhost only):
+running and reachable on localhost. Both deployments run `naust-managerd` on port 10223 -
+bare metal as a systemd service, Docker inside the `management` container (10223 stays
+internal to the Compose network, proxied by nginx):
 
 <Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
   <Tab value="Bare metal">
     ```bash title="check management daemon"
     # Check if the management daemon is running
-    systemctl status naust
+    systemctl status naust-managerd
     # Check recent logs for errors
-    journalctl -u naust -n 50
-    # Confirm it is listening on port 10222
-    ss -tlnp | grep 10222
+    journalctl -u naust-managerd -n 50
+    # Confirm it is listening on port 10223
+    ss -tlnp | grep 10223
     ```
 
     If the service is not running, re-run setup:

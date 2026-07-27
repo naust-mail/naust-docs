@@ -1,6 +1,6 @@
 {
   "name": "naust-docs",
-  "version": "2026.07.2",
+  "version": "2026.07.3",
   "private": true,
   "packageManager": "bun",
   "scripts": {

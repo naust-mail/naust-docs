@@ -107,28 +107,17 @@ admin before revoking your own, or you can lock the box out of administration. S
 [Recover a locked-out admin account](/docs/troubleshooting/account-recovery).
 </Callout>
 
-## Command-line fallback
+## Command-line management
 
-When the admin panel is unreachable but the management daemon is running, manage users from
-the host. The installed CLI is root-only - it reads the daemon's API key from
-`/var/lib/naust/api.key`.
+The previous host CLI for user management (`cli.py user ...`) was removed when the box moved to
+the new management daemon. Routine management - adding mailboxes, managing aliases, everyday
+password changes - is done from the admin panel using the sections above.
 
-```bash
-# Add a user (prompts for a password)
-sudo /usr/local/lib/naust/management/core/cli.py user add alice@example.com
-
-# Set a password
-sudo /usr/local/lib/naust/management/core/cli.py user password alice@example.com
-
-# Grant or revoke admin
-sudo /usr/local/lib/naust/management/core/cli.py user make-admin alice@example.com
-sudo /usr/local/lib/naust/management/core/cli.py user remove-admin alice@example.com
-
-# Add an alias
-sudo /usr/local/lib/naust/management/core/cli.py alias add info@example.com alice@example.com
-```
-
-Run the command with no arguments to see every subcommand.
+<Callout type="info">
+For break-glass situations where the panel is unreachable, `boxctl recover` handles a small set
+of account fixes from the host: reset a password, grant admin, and remove a user's second factors.
+See [Cannot log in to the admin panel](/docs/troubleshooting/account-recovery).
+</Callout>
 
 <Cards>
   <Card title="First steps in the admin panel" href="/docs/getting-started/first-steps" />

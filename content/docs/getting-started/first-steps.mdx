@@ -44,16 +44,16 @@ follow the linked how-tos for the actual procedures.
 
 ## One failure that affects everything
 
-The management daemon authenticates not just the admin panel, but also Rav webmail,
-Radicale (calendars and contacts), and FileBrowser. They all verify logins through the same
-daemon.
+The management daemon authenticates the admin panel, Radicale (calendars and contacts), and
+FileBrowser. Those three verify logins through the same daemon. Rav webmail is separate - it
+authenticates directly to Dovecot over IMAP, so it keeps working even when the daemon is down.
 
 <Callout type="warn">
-If the management daemon is down, logins fail for the admin panel, webmail, Radicale, and
-FileBrowser at the same time. A user reporting "webmail won't let me in" may actually be hitting
-a down daemon, not a webmail bug. Check the daemon first. See
-[Webmail not loading](/docs/troubleshooting/webmail) and
-[Service checks](/docs/troubleshooting/services).
+If the management daemon is down, logins fail for the admin panel, Radicale, and FileBrowser at
+the same time. Rav is unaffected unless Dovecot itself is down. Check the daemon first when
+admin, calendar, or file-manager logins fail together. See
+[Service checks](/docs/troubleshooting/services) and
+[Webmail not loading](/docs/troubleshooting/webmail).
 </Callout>
 
 <Cards>

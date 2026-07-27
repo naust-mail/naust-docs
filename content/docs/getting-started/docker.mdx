@@ -102,14 +102,28 @@ need a Linux server with a real public IP.
   </Step>
 
   <Step>
-    ### Open the admin panel
+    ### Create your first admin account
 
-    Navigate to `https://your-hostname/admin` in your browser. You will be prompted to
-    create your first admin account on first login.
+    Docker does not create an admin during the build. Generate a one-time setup code from
+    the management container:
 
-    On first run, the TLS certificate is self-signed. Your browser will warn you - this
-    is expected. Accept the exception, log in, and use **System > Status Checks** to
-    provision a Let's Encrypt certificate.
+    ```bash
+    docker compose -f deploy/docker/docker-compose.yml exec management boxctl bootstrap
+    ```
+
+    This prints a one-time setup code and a `/admin/setup?code=...` URL. Open that URL in
+    your browser - adjust the port if you are using development ports - and create your
+    first admin account with the code.
+
+    <Callout type="info">
+    The setup code is valid for 15 minutes. If it expires, run the same command again for a
+    new one. Bootstrap only works while no admin account exists - once you create the first
+    admin, it refuses to run again. Add more users later from the admin panel.
+    </Callout>
+
+    On first run, the TLS certificate is self-signed. Your browser will warn you - this is
+    expected. Accept the exception, finish creating your admin account, and use
+    **System > Status Checks** to provision a Let's Encrypt certificate.
   </Step>
 </Steps>
 

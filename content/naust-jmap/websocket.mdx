@@ -1,0 +1,108 @@
+---
+title: WebSocket
+description: JMAP over WebSocket (RFC 8887) - requests and push on one socket instead of /api plus /eventsource.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+JMAP over WebSocket lets a client send requests and receive live updates on one connection,
+instead of `/api` and `/eventsource` separately. It's opt-in: `/api` and `/eventsource` keep
+working exactly as before, whether or not you turn this on.
+
+## Enable it
+
+[`examples/mailserver`](https://github.com/naust-mail/naust-jmap/blob/main/examples/mailserver/main.go)
+wires it alongside the rest of the server:
+
+```go
+// Reuses the server and the same auth.Authenticator already protecting /api.
+ws := websocket.NewHandler(srv, users)
+
+// Optional - lets clients receive push over the socket. Skip this line and
+// push requests just get a request-level error back instead.
+ws.EnablePush(db, notifier)
+
+// Advertises the capability in the session object and mounts the handler at /ws.
+if err := srv.Capability(websocket.CapabilityURI).
+    Advertise(websocket.SessionCapability(srv.BaseURL(), "/ws", ws.SupportsPush()), struct{}{}).
+    Handle("/ws", ws).
+    Err(); err != nil {
+    log.Fatal(err)
+}
+```
+
+<Callout type="info">
+RFC 8887 section 3 requires the advertised URL be `wss` - `SessionCapability` upgrades `https://`
+to `wss://` (and `http://` to `ws://`, for TLS-less development only). TLS termination is the
+embedder's job, same as everywhere else in the runtime.
+</Callout>
+
+## Why use this over EventSource push
+
+- One connection instead of two - requests and push share the same socket.
+- No `pushState` to track on reconnect - every time you re-enable push, the server sends the
+  full current state up front instead.
+
+## Requests over the socket
+
+Send the same JSON body you'd POST to `/api`, with two extra properties: `"@type": "Request"`,
+and an optional `"id"` you make up yourself. Include an `id` and the server may answer it out of
+order (useful if you're sending several requests before waiting for replies); leave it out and
+the server answers strictly in the order you sent, one at a time.
+
+The server replies with `"@type": "Response"` (or `"RequestError"` if the request itself was
+invalid) and echoes your `id` back so you can match the reply to the request that caused it:
+
+```json title="Response shape"
+{
+  "@type": "Response",
+  "requestId": "1",
+  "methodResponses": [["Core/echo", {"hello": "world"}, "0"]],
+  "createdIds": {},
+  "sessionState": "ee9142a4882d"
+}
+```
+
+A malformed message never closes the connection - it gets a `RequestError` object back, same
+detail text as the RFC 8887 section 4.4 worked example for unparseable JSON: `"The request did
+not parse as I-JSON."`
+
+## Push
+
+- `WebSocketPushEnable` turns push on for every account the identity can reach. Add a
+  `dataTypes` array to limit it to specific types (unknown names are rejected).
+- The first `StateChange` you get back is always a full snapshot; after that, only changes stream.
+- Sending `WebSocketPushEnable` again replaces the previous subscription, it doesn't stack.
+- `WebSocketPushDisable` turns it off.
+
+## Revocation
+
+Unlike `/api`, a WebSocket connection authenticates once and then stays open - a killed
+credential doesn't automatically close it.
+
+- Implement `auth.Revoker` on your `Authenticator` (see [Auth](/naust-jmap/auth)) and the socket
+  closes the moment you revoke.
+- Without it, the server falls back to re-checking credentials every `ReauthInterval` (10
+  minutes by default) - a revoked user can stay connected that long.
+
+## Tuning
+
+Each row below is a package-level variable, set once before you start serving. The defaults
+already fit a single instance - most deployments only ever touch the first three:
+
+| Name | Default | What it does |
+|---|---|---|
+| `IdleTimeout` | 10 minutes | Closes a connection idle this long |
+| `MaxMessageSize` | 10 MB | Largest single request accepted over the socket |
+| `ReauthInterval` | 10 minutes | How often credentials are re-checked (only matters without `Revoker`) |
+| `LaneCap` | 2 | Requests with an `id` a connection can run at the same time |
+| `WriteDeadline` | 30 seconds | How long a stuck write is allowed before the connection is dropped |
+| `MaxFragments` | 1024 | Max pieces a single message can be split into |
+| `MaxRequestIDLength` | 256 characters | Longest `id` value accepted on a request |
+| `DrainDeadline` | 10 seconds | How long shutdown waits for in-flight requests to finish |
+| `CloseReplyDeadline` | 5 seconds | How long to wait for the client's close acknowledgment |
+
+## Next
+
+- [Auth](/naust-jmap/auth) - implementing `auth.Revoker` so revocation reaches open sockets instantly
+- [Mail](/naust-jmap/mail) - the server this module is wired into

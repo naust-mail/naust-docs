@@ -1,41 +1,172 @@
 ---
 title: boxctl CLI reference
-description: Complete reference for python3 setup/boxctl - subcommands, flags, and behaviour.
+description: Reference for the boxctl operator CLI - bootstrap, doctor, status, recover - plus the repo-side installer wizards.
 ---
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-`boxctl` is the management CLI for Naust. You invoke it from the root of the repo:
+`boxctl` is the operator CLI for Naust. On a bare-metal box, setup installs it on your PATH as
+`/usr/local/bin/boxctl`, with a `naust` alias pointing at the same binary. Run either name:
 
 ```bash
-python3 setup/boxctl [subcommand] [flags]
+sudo boxctl [subcommand]
+# or
+sudo naust [subcommand]
 ```
 
-An interactive terminal is required. If stdin is not a TTY, boxctl exits immediately.
+Running `boxctl` with no subcommand opens the [doctor](#boxctl-doctor) dashboard on an
+interactive terminal, or prints help if stdin is not a TTY.
+
+<Callout type="info">
+Two tools share the `boxctl` name. The **installed** `boxctl` command documented here manages a
+running box: `bootstrap`, `doctor`, `status`, `recover`. A **separate Python tool**, invoked from
+a repo checkout as `python3 setup/boxctl`, runs the install-time wizards (Docker setup, update).
+Those are covered under [Installer commands](#installer-commands).
+</Callout>
+
+Commands that read the control database re-execute themselves as the `naust` user, so run them
+with `sudo` (or as `naust`). They read `/etc/naust.conf` and the management daemon's database, so
+they error if setup has not run.
 
 ---
 
-## Interactive landing screen
+## boxctl bootstrap
 
-Running `python3 setup/boxctl` with no subcommand opens an interactive menu with three options:
+```bash
+sudo boxctl bootstrap
+```
 
-| Option | What it does |
-|--------|-------------|
-| Docker | Launches the Docker setup wizard (same as `boxctl docker`) |
-| Bare metal | Prints the bare-metal installer command (`sudo setup/install.sh`) and exits |
-| Manage services | Launches the service health dashboard (same as `boxctl doctor`) |
+Generates a one-time code to create the first admin account through the web UI. The installer
+runs it automatically at the end of a bare-metal setup, but you can run it again if the code
+expires. It prints a setup code, the admin URL (`https://your-hostname/admin/setup?code=...`),
+and the code expiry (15 minutes).
 
-Use arrow keys to navigate, Enter to select, Ctrl+C or Esc to quit.
+**Flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--show-cert` | Also print the server's TLS certificate fingerprint, so you can verify the box when connecting by IP before DNS or a real certificate is in place |
+
+<Callout type="info">
+Bootstrap only works while no admin account exists. Once the first admin is created, it refuses
+to run. If you are locked out of an existing box, use [`boxctl recover`](#boxctl-recover) instead
+- see [Cannot log in to the admin panel](/docs/troubleshooting/account-recovery).
+</Callout>
 
 ---
 
-## boxctl docker
+## boxctl doctor
+
+```bash
+sudo boxctl doctor
+```
+
+Interactive health dashboard for a running box. It is a **viewer**: the management daemon
+(`naust-managerd`) runs the health checks and stores the results, and `doctor` renders the latest
+stored snapshot. It does not run the checks itself or change any service.
+
+The dashboard lists a daemon-liveness group first (managerd binary, systemd unit, API port,
+control database, helper socket), then the stored check categories (system, services, mail, and
+so on). If the daemon is unreachable, it says so and marks the results as reflecting the last
+successful run rather than a fresh check.
+
+**Navigation:**
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` (or `k` / `j`) | Move between categories |
+| `Enter` / `Space` | Expand or collapse a category to see its individual checks and any fix hints |
+| `q` / `Esc` / `Ctrl+C` | Quit |
+
+**Flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--print` | Render the dashboard once to stdout and exit, instead of the interactive TUI |
+| `--demo MODE` | Render fake data for testing the display: `healthy`, `failures`, or `down` |
+
+<Callout type="info">
+`doctor` has no non-interactive `--check` mode. For scriptable output with a meaningful exit
+code, use [`boxctl status`](#boxctl-status).
+</Callout>
+
+To reinstall or switch a service (spam filter, webmail client, monitoring tool), re-run setup -
+see [Re-running setup](/docs/getting-started/bare-metal#re-running-setup).
+
+---
+
+## boxctl status
+
+```bash
+sudo boxctl status
+```
+
+Prints the daemon's stored health results as a plain, pipe-friendly table - one row per check,
+the status word first (for `grep`/`awk`), then the category, name, and message. It is the
+scriptable counterpart to `doctor`.
+
+If the daemon is unreachable, it prints the liveness failures first, marks every row `STALE`, and
+forces a non-zero exit rather than silently printing nothing.
+
+**Exit codes:**
+
+| Code | Meaning |
+|------|---------|
+| `0` | All checks OK |
+| `1` | One or more checks in a warning state |
+| `2` | One or more checks in an error state, or the daemon is unreachable |
+
+---
+
+## boxctl recover
+
+```bash
+sudo boxctl recover <subcommand>
+```
+
+Break-glass account recovery for when the admin panel itself is unreachable - a lost password, a
+lost second factor, or no admin account left. It writes directly to the control database and, for
+a password reset, pushes the new hash to Dovecot immediately. Output is plain sequential text so
+the transcript is easy to paste into a support thread.
+
+Every action that changes an account asks you to **retype the exact account email** to confirm,
+guarding against acting on the wrong account during a lockout.
+
+| Subcommand | What it does |
+|------------|-------------|
+| `recover list-admins` | List admin accounts and their MFA state (copy an exact email for the confirm prompts) |
+| `recover make-admin <email>` | Grant admin to an existing account, to get back in |
+| `recover password <email>` | Reset an account password and sign out all its active sessions |
+| `recover mfa-disable <email>` | Remove every second factor (TOTP and passkeys) from an account |
+| `recover encryption status <email>` | Show an account's at-rest encryption key slots |
+| `recover encryption list` | List every account with at-rest encryption enabled |
+| `recover encryption disable <email>` | Remove an account's key slots - **encrypted mail becomes permanently unrecoverable** |
+
+See [Cannot log in to the admin panel](/docs/troubleshooting/account-recovery) for the full
+recovery walkthroughs.
+
+---
+
+## Installer commands
+
+The Docker setup wizard and the bare-metal updater are part of a separate Python tool run from a
+repo checkout, not the installed `boxctl` binary:
+
+```bash
+python3 setup/boxctl [subcommand]
+```
+
+An interactive terminal is required. Running it with no subcommand opens a menu offering the
+Docker wizard, the bare-metal installer command, and the service dashboard.
+
+### python3 setup/boxctl docker
 
 ```bash
 python3 setup/boxctl docker [--env PATH]
 ```
 
-Interactive wizard that configures a Docker Compose deployment. It walks through each setting, writes a `.env` file, and prints the exact `docker compose` command to run.
+Interactive wizard that configures a Docker Compose deployment. It walks through each setting,
+writes a `.env` file, and prints the exact `docker compose` command to run.
 
 **Flags:**
 
@@ -58,106 +189,25 @@ Interactive wizard that configures a Docker Compose deployment. It walks through
 | Backup tool | `BACKUP_TOOL` | `restic` (default for new installs) or `duplicity` |
 | Port profile | (wizard-only, not written) | `dev` - safe local ports (no root required); `prod` - standard ports (80, 443, 25, 53) |
 
-Keys prefixed with `_` in the source are wizard-internal and are not written to `.env`. The `DOVECOT_IMAP_BIND` key is always set to `0.0.0.0` in the generated `.env` file because the webmail container cannot reach the mail container's loopback address.
+Keys prefixed with `_` in the source are wizard-internal and are not written to `.env`. The
+`DOVECOT_IMAP_BIND` key is always set to `0.0.0.0` in the generated `.env` file because the
+webmail container cannot reach the mail container's loopback address.
 
-**Re-running the wizard:**
+Running the wizard on an existing `.env` pre-populates every step with the current values. Custom
+keys you have added manually to the file are preserved. After completing the wizard, it prints the
+full `docker compose` command including the correct `--profile` flags for the services you enabled.
 
-Running `boxctl docker` on an existing `.env` pre-populates every step with the current values. Custom keys you have added manually to the file are preserved.
-
-**Output:**
-
-After completing the wizard, boxctl prints the full `docker compose` command including the correct `--profile` flags for the services you enabled. Copy and run that command to start the stack.
-
----
-
-## boxctl update
+### python3 setup/boxctl update
 
 ```bash
-sudo boxctl update
+sudo python3 setup/boxctl update
 ```
 
-Fetches the latest release from GitHub, downloads the tarball, extracts it to a
-temporary directory, and runs `setup/install.sh` from the new version. Your existing
-`/etc/naust.conf` is read by setup as usual - no settings are lost.
-
-If you are already on the latest version, you are prompted to re-run setup anyway
-or exit.
+Fetches the latest release from GitHub, downloads the tarball, extracts it to a temporary
+directory, and runs `setup/install.sh` from the new version. Your existing `/etc/naust.conf` is
+read by setup as usual - no settings are lost.
 
 <Callout type="warn">
-`boxctl update` is a bare-metal-only command. Running it inside a Docker container
-exits immediately with an error. Docker deployments update by pulling new images and
-restarting the stack.
+`update` is a bare-metal-only command and is run from a repo checkout, not from the installed
+`boxctl` binary on PATH. Docker deployments update by pulling new images and restarting the stack.
 </Callout>
-
-Requires root (`sudo`).
-
----
-
-## boxctl doctor
-
-```bash
-sudo python3 setup/boxctl doctor [--check]
-```
-
-Service health dashboard for a running bare-metal box.
-
-<Callout type="warn">
-`boxctl doctor` is a bare-metal-only tool. It reads systemd unit state and `/etc/naust.conf`, neither of which exist inside a Docker container. Running it inside a Docker container exits immediately with an error.
-</Callout>
-
-Requires root (`sudo`). If `/etc/naust.conf` does not exist, doctor exits with an error telling you to run `sudo setup/install.sh` first.
-
-**Services checked:**
-
-| Service | What is checked |
-|---------|----------------|
-| nginx | systemd active, HTTPS port 443 responding |
-| Mail | Postfix active, Dovecot active, ports 25/SMTP, 587/submission, and 993/IMAPS responding; warns if deferred queue exceeds 50 messages |
-| Spam | rspamd or spampd active (based on `SPAM_FILTER`), milter port responding, Redis active (rspamd only) |
-| DNS | NSD active, `nsd-control status` succeeds |
-| Unbound | systemd active, port 53 responding |
-| Certificates | Certificate expiry read from `/home/user-data/ssl/ssl_certificate.pem` |
-| Webmail | rav active on port 3001, or PHP-FPM active (Roundcube/SnappyMail/Cypht) |
-| Radicale | systemd active, port 5232 responding (if `ENABLE_RADICALE=true`) |
-| FileBrowser | systemd active, port 8080 responding (if `ENABLE_FILEBROWSER=true`) |
-| ClamAV | systemd active, socket `/run/clamav/clamd.ctl` exists (if `ENABLE_CLAMAV=true`) |
-| Monitoring | Depends on `MONITORING_TOOL`: Beszel checks hub and agent are active and port 8090 responds; Netdata checks the service is active and port 19999 responds; Munin checks munin-node responds on port 4949. Off if `MONITORING_TOOL=none`. |
-
-**Status indicators:**
-
-| Icon | Meaning |
-|------|---------|
-| `✓` (green) | Service is running and healthy |
-| `!` (yellow) | Warning - running but something is degraded (e.g. a dependent service is down) |
-| `✗` (red) | Error - service is not running or a required port is not responding |
-| `-` (grey) | Off - service is disabled or not installed |
-
-**Interactive mode (default):**
-
-Navigate with arrow keys. Press Enter on any service to open a detail view with available actions:
-
-- **Recheck status** - re-run the health check for that service
-- **Reinstall** - re-run setup for that service
-- **Reinstall (force)** - re-run setup for that service, bypassing stamp-file checks
-- **Switch to ...** - swap to a different implementation (spam filter, webmail client, monitoring tool)
-- **Enable / Disable** - toggle an optional service (Radicale, FileBrowser, ClamAV)
-
-When switching services, doctor backs up data to `/home/user-data/backups/doctor/` before making any changes, and shows a confirmation screen.
-
-Press Esc to go back, Ctrl+C to quit.
-
-**Non-interactive mode (`--check`):**
-
-```bash
-sudo python3 setup/boxctl doctor --check
-```
-
-Prints a status table for all services and exits immediately. No interactive UI.
-
-**Exit codes:**
-
-| Code | Meaning |
-|------|---------|
-| `0` | All services are healthy (OK or OFF) |
-| `1` | One or more services are in WARN or ERR state |
-| `2` | `/etc/naust.conf` not found (only in `--check` mode) |

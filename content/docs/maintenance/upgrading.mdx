@@ -9,20 +9,21 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 ## Upgrading to a newer version
 
-<Tabs items={['Bare metal (boxctl)', 'Bare metal (manual)', 'Docker']} groupId="deployment" persist>
-  <Tab value="Bare metal (boxctl)">
-    `boxctl update` fetches the latest release from GitHub and re-runs setup automatically.
+<Tabs items={['Bare metal (auto-update)', 'Bare metal (manual)', 'Docker']} groupId="deployment" persist>
+  <Tab value="Bare metal (auto-update)">
+    `update` fetches the latest release from GitHub and re-runs setup automatically.
     Setup is idempotent - it reads your existing `/etc/naust.conf`, migrates any schema
-    changes, and restarts only what needs updating.
+    changes, and restarts only what needs updating. It is run from a repo checkout, not from
+    the installed `boxctl` binary:
 
     ```bash
-    sudo boxctl update
+    sudo python3 setup/boxctl update
     ```
 
     Verify afterwards:
 
     ```bash
-    sudo boxctl doctor --check
+    sudo boxctl status
     ```
 
     Exits 0 if all services are healthy.
@@ -39,7 +40,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
     Verify afterwards:
 
     ```bash
-    sudo boxctl doctor --check
+    sudo boxctl status
     ```
 
     Exits 0 if all services are healthy.

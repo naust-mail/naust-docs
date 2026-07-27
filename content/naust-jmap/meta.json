@@ -1,0 +1,13 @@
+{
+  "title": "Naust JMAP",
+  "pages": [
+    "index",
+    "quickstart",
+    "architecture",
+    "mail",
+    "auth",
+    "websocket",
+    "fleet",
+    "reference"
+  ]
+}

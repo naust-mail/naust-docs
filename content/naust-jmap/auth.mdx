@@ -1,0 +1,194 @@
+---
+title: Auth
+description: Implementing auth.Authenticator - password, token, and external-IdP patterns.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Every request must authenticate somehow - JMAP doesn't mandate a specific mechanism, so the
+runtime only asks one question, on every request:
+
+```go
+type Authenticator interface {
+    Authenticate(r *http.Request) (*Identity, error)
+}
+```
+
+`Identity` carries a username, the accounts it may reach (`map[jmap.Id]Access`), and
+which of those is primary. `Credential` distinguishes a specific credential from the
+identity itself, when finer-grained than that - push subscriptions are tied to it
+(RFC 8620 section 7.2), so only the credential that created a subscription sees it.
+An `Authenticator` can also implement `Challenger` to name its scheme on a 401
+(`Bearer realm="jmap"` instead of the runtime's default `Basic`).
+
+No implementation ships in `core/` - authentication is a credential-store integration,
+not something the spec mandates in shape. The three patterns below are real,
+copy-paste-able reference implementations from `examples/internal/`; the fourth is a
+sketch, not built or tested against a real provider.
+
+## Password
+
+[`demoauth`](https://github.com/naust-mail/naust-jmap/blob/main/examples/internal/demoauth/demoauth.go),
+used by [Quickstart](/naust-jmap/quickstart): verifies HTTP Basic credentials against
+argon2id hashes.
+
+```go
+// Authenticate implements auth.Authenticator. The stored credential is
+// read on every call; only the KDF is skippable, and only when the
+// cached verdict still pins the exact stored hash on record and the
+// presented password matches the verdict's quick check.
+func (a *Authenticator) Authenticate(r *http.Request) (*auth.Identity, error) {
+    username, password, ok := r.BasicAuth()
+    if !ok {
+        return nil, auth.ErrUnauthenticated
+    }
+    a.mu.RLock()
+    u, found := a.users[username]
+    v, cached := a.cache[username]
+    a.mu.RUnlock()
+
+    if found && cached && subtle.ConstantTimeCompare(v.storedHash, u.hash) == 1 &&
+        subtle.ConstantTimeCompare(quickCheck(password, u.salt), v.quick) == 1 {
+        id := u.identity
+        return &id, nil
+    }
+
+    // Full path: run the KDF, against a throwaway salt for unknown users,
+    // so a miss costs the same as a hit and existence stays hidden.
+    salt := u.salt
+    if !found {
+        salt = dummySalt
+    }
+    got := a.hash(password, salt)
+    if !found || subtle.ConstantTimeCompare(got, u.hash) != 1 {
+        return nil, auth.ErrUnauthenticated
+    }
+    a.mu.Lock()
+    // Re-read the record: the password may have changed while the KDF
+    // ran, and a verdict must only ever pin the hash it validated.
+    if cur, still := a.users[username]; still && subtle.ConstantTimeCompare(cur.hash, u.hash) == 1 {
+        a.cache[username] = verdict{storedHash: u.hash, quick: quickCheck(password, u.salt)}
+    }
+    a.mu.Unlock()
+    id := u.identity
+    return &id, nil
+}
+```
+
+This still hashes on every request, except when the same password was just used - a small cache
+lets that one case skip the expensive step. Simple, and the reason the next pattern exists.
+
+## Bearer token
+
+[`tokenauth`](https://github.com/naust-mail/naust-jmap/blob/main/examples/internal/tokenauth/tokenauth.go),
+used by [Mail](/naust-jmap/mail): the runtime calls `Authenticate` on every request -
+each API batch, each blob upload, each event-source reconnect. Running argon2id on
+all of them multiplies its cost across every one. `tokenauth` splits the two
+operations a real deployment needs split:
+
+- **Authenticate a credential** - expensive, rare, only at login. Runs argon2id.
+- **Authorize a request** - cheap, per request. Looks up a token's hash.
+
+```go
+// mint creates a 256-bit token, stores the hash of it against the identity,
+// and returns the token itself. Only the hash is retained, so a leak of the
+// token store does not hand out usable tokens.
+func (a *Authenticator) mint(id auth.Identity) string {
+    raw := make([]byte, 32)
+    rand.Read(raw) // crypto/rand.Read never returns an error
+    token := hex.EncodeToString(raw)
+    sum := sha256.Sum256([]byte(token))
+    a.mu.Lock()
+    a.tokens[string(sum[:])] = id
+    a.mu.Unlock()
+    return token
+}
+
+// Authenticate implements auth.Authenticator: it reads the bearer token and
+// looks up its hash. No KDF, because the token is high-entropy.
+func (a *Authenticator) Authenticate(r *http.Request) (*auth.Identity, error) {
+    const prefix = "Bearer "
+    h := r.Header.Get("Authorization")
+    if !strings.HasPrefix(h, prefix) {
+        return nil, auth.ErrUnauthenticated
+    }
+    sum := sha256.Sum256([]byte(h[len(prefix):]))
+    a.mu.RLock()
+    id, ok := a.tokens[string(sum[:])]
+    a.mu.RUnlock()
+    if !ok {
+        return nil, auth.ErrUnauthenticated
+    }
+    return &id, nil
+}
+```
+
+Only the token's hash is stored - a leak of the token map does not hand out usable
+tokens. What this omits, and a real deployment adds: token expiry, rotation and
+revocation, and a persistent store (these tokens live in memory, so a restart logs
+everyone out).
+
+## Multi-account access
+
+An identity is not one account. `Identity.Accounts` is a map, so one login can reach
+several - a shared or team account alongside the caller's personal one:
+
+```go
+identity.Accounts[teamAccountID] = auth.Access{
+    Name:     "support-team",
+    Personal: false,
+    ReadOnly: false,
+}
+```
+
+`Access.ReadOnly` denies writes to that account without a second identity or
+authenticator. Nothing about routing or storage changes - `Access` is checked wherever
+an account is reached, regardless of which credential presented it.
+
+## External identity provider
+
+<Callout type="warn" title="Sketch, not shipped">
+No provider-token-introspection code exists in this repository. This is
+illustrative, not built or tested - treat it as a starting shape, not a reference
+implementation.
+</Callout>
+
+`tokenauth`'s comment anticipates this: a deployment can skip minting its own tokens
+entirely and verify tokens issued elsewhere - an OAuth introspection endpoint, a JWT
+signed by an external IdP - inside `Authenticate` instead:
+
+```go
+func (a *Authenticator) Authenticate(r *http.Request) (*auth.Identity, error) {
+    const prefix = "Bearer "
+    h := r.Header.Get("Authorization")
+    if !strings.HasPrefix(h, prefix) {
+        return nil, auth.ErrUnauthenticated
+    }
+    claims, err := a.verifyJWT(h[len(prefix):]) // signature, issuer, expiry
+    if err != nil {
+        return nil, auth.ErrUnauthenticated
+    }
+    return &auth.Identity{
+        Username: claims.Subject,
+        Accounts: a.accountsFor(claims.Subject),
+        Primary:  a.primaryFor(claims.Subject),
+    }, nil
+}
+```
+
+There is no KDF here at all - verification is signature-checking, not password
+hashing, so it belongs on the hot path same as the bearer-token pattern. The work
+that moves out of the runtime entirely: minting is the IdP's job, not `LoginHandler`'s.
+
+## Choosing
+
+| Pattern | KDF on hot path | Revocation |
+|---|---|---|
+| Password | Every request | Immediate (change the password) |
+| Bearer token | Never (once, at login) | Delete the token's hash from the store - `tokenauth`'s map, or a DB table |
+| External IdP | Never | Introspection: immediate, the IdP checks its own state. A self-verified JWT: only by expiry - no call to the IdP, so nothing to revoke early. |
+
+## Next
+
+- [Quickstart](/naust-jmap/quickstart) - `demoauth` wired into a running server
+- [Mail](/naust-jmap/mail) - the token login flow end to end

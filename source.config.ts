@@ -4,6 +4,10 @@ export const docs = defineDocs({
   dir: 'content/docs',
 });
 
+export const jmapDocs = defineDocs({
+  dir: 'content/naust-jmap',
+});
+
 export default defineConfig({
   mdxOptions: {
     rehypeCodeOptions: {

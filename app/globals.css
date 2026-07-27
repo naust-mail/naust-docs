@@ -101,5 +101,5 @@
 
   /* Allow inline code to wrap inside table cells: */
   .prose td :not(pre) > code,
-  * .prose th :not(pre) > code { white-space: normal; }
+  .prose th :not(pre) > code { white-space: normal; }
 }

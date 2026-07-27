@@ -23,25 +23,29 @@ import { Card, Cards } from 'fumadocs-ui/components/card';
 
     ```bash
     # Non-interactive check - exits 1 if any service is degraded
-    sudo boxctl doctor --check
+    sudo boxctl status
     ```
 
     Prints a status table and exits with code 1 if any service is degraded.
   </Tab>
   <Tab value="Docker">
-    `boxctl doctor` does not run inside Docker - it reads systemd unit state and
-    `/etc/naust.conf`, neither of which exist in the Docker environment.
+    The management container runs the same Go daemon as bare metal, so `boxctl status`
+    works inside it:
 
-    Check container health at the infrastructure level:
+    ```bash
+    # Non-interactive check - exits 1 if any service is degraded
+    docker compose -f deploy/docker/docker-compose.yml exec management boxctl status
+    ```
+
+    Check container health at the infrastructure level too:
 
     ```bash
     # Show health status of all containers
     docker compose -f deploy/docker/docker-compose.yml ps
     ```
 
-    Check application-level health in the admin panel at **System > Status Checks** -
-    this shows service health, DNS record status, certificate expiry, and configuration
-    issues.
+    The admin panel at **System > Status Checks** shows the same results with more detail -
+    service health, DNS record status, certificate expiry, and configuration issues.
   </Tab>
 </Tabs>
 
@@ -55,7 +59,7 @@ import { Card, Cards } from 'fumadocs-ui/components/card';
     | Dovecot | `journalctl -u dovecot -n 100` |
     | rspamd | `journalctl -u rspamd -n 100` |
     | nginx | `journalctl -u nginx -n 100` |
-    | Management daemon | `journalctl -u naust -n 100` |
+    | Management daemon | `journalctl -u naust-managerd -n 100` |
     | Rav webmail | `journalctl -u rav -n 100` |
     | Radicale | `journalctl -u radicale -n 100` |
     | FileBrowser | `journalctl -u filebrowser -n 100` |

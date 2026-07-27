@@ -25,11 +25,11 @@ mail is flowing on the new server. switching DNS is the last step, not the first
 | Status | What | Notes |
 |:------:|:-----|-------|
 | ✅ | Email (all mailboxes) | Same Maildir format - copied with rsync |
-| ✅ | User accounts and aliases | Same schema; path differs (handled in step 3) |
+| ⚠️ | User accounts and aliases | No file copy - recreated through the fork's admin API (user-database step). Passwords cannot be carried over |
 | ✅ | DKIM signing keys | Same file path; your `mail._domainkey` DNS record does not change |
 | ✅ | TLS certificates | Can be copied, or Let's Encrypt will re-issue automatically once DNS points at the new server |
 | ✅ | Backups (duplicity) | This fork reads your existing duplicity backup history |
-| ✅ | Two-factor authentication (TOTP) | Same schema; test logins before cutting over DNS |
+| ❌ | Two-factor authentication (TOTP and passkeys) | Not transferable through the API - users re-enroll after their first login on the fork |
 | ⚠️ | Contacts and calendars (Z-Push) | Z-Push is just an ActiveSync bridge - actual data lives in Nextcloud. Export as vCard/iCal from Nextcloud, import into Radicale on the fork (see step 6) |
 | ⚠️ | Webmail settings | Default webmail is Rav. If you switch to Rav, Roundcube preferences do not transfer. If you stay on Roundcube, the Roundcube database can be copied across and most settings will carry over. |
 | ❌ | Spam filter training | Upstream uses SpamAssassin; this fork uses rspamd - training data is not portable |
@@ -150,79 +150,108 @@ mail is flowing on the new server. switching DNS is the last step, not the first
   </Step>
 
   <Step>
-    ### Copy the user database
+    ### Recreate accounts on the fork
 
-    The database paths differ between upstream and this fork:
+    The fork keeps accounts in the management daemon's own store, not in a SQLite file you can
+    copy, and it hashes each password when the account is created - so upstream password hashes
+    cannot be carried over. Recreate the accounts on the fork, then have users set new passwords.
 
-    - **Upstream:** `/home/user-data/mail/users.sqlite`
-    - **Fork:** `/home/user-data/mail/db/users.sqlite`
+    There are three ways to do this, from simplest to most automated. The two API options need a
+    write-scoped token on the fork (see [API Tokens](/docs/configuration/api-tokens)).
 
-    Export the tables on the **upstream server**:
-
-    ```bash
-    # Export users, aliases, and MFA records to a SQL dump
-    sqlite3 /home/user-data/mail/users.sqlite ".dump users" > /tmp/users.sql
-    sqlite3 /home/user-data/mail/users.sqlite ".dump aliases" >> /tmp/users.sql
-    sqlite3 /home/user-data/mail/users.sqlite ".dump auto_aliases" >> /tmp/users.sql
-    sqlite3 /home/user-data/mail/users.sqlite ".dump mfa" >> /tmp/users.sql
-    ```
-
-    Transfer `/tmp/users.sql` to the fork server:
-
-    <Tabs items={['scp (push)', 'scp (pull)', 'Manual (no direct connection)']} groupId="file-transfer">
-      <Tab value="scp (push)">
-        Run on the **upstream server**:
+    <Tabs items={['Admin panel', 'API, per user', 'API, bulk script']} groupId="account-recreate">
+      <Tab value="Admin panel">
+        The simplest way, and fine for most boxes. Using your **upstream** server's
+        **Mail > Users** list as a reference, add each account on the **fork** panel under
+        **Mail > Users > Add a mail user** with a temporary password. Set the admin role for
+        accounts that need it, and recreate aliases under **Mail > Aliases**.
+      </Tab>
+      <Tab value="API, per user">
+        Handy if you would rather work from the shell. List the accounts on the **upstream
+        server**, then create each on the fork. Set `"role":"admin"` for accounts that need admin
+        access, and pick a temporary password for each.
 
         ```bash
-        # Transfer the dump to the fork server
-        scp /tmp/users.sql newbox:/tmp/users.sql
+        # List the upstream users as JSON (admin email + password, Basic auth)
+        curl -s -u you@example.com:PASSWORD \
+          "https://mail.example.com/admin/mail/users?format=json"
+        ```
+
+        ```bash
+        # Create one account on the fork - run once per user
+        curl -s -X POST \
+          -H "Authorization: Bearer naust_YOUR_WRITE_TOKEN" \
+          -H "Content-Type: application/json" \
+          -d '{"email":"alice@example.com","password":"CHANGE_ME","role":"user"}' \
+          "https://mail.example.com/admin/api/users"
+        ```
+
+        Recreate each alias the same way - `source` is the alias address, `destinations` is the
+        list it forwards to:
+
+        ```bash
+        # Create one alias on the fork - run once per alias
+        curl -s -X POST \
+          -H "Authorization: Bearer naust_YOUR_WRITE_TOKEN" \
+          -H "Content-Type: application/json" \
+          -d '{"source":"support@example.com","destinations":["alice@example.com"]}' \
+          "https://mail.example.com/admin/api/aliases"
         ```
       </Tab>
-      <Tab value="scp (pull)">
-        Run on the **fork server**:
+      <Tab value="API, bulk script">
+        For a lot of users, do it in two phases: export the list to a file you can review, then
+        create every account from that file. Nothing is written to the fork until phase 2.
 
         ```bash
-        # Pull the dump from the upstream server
-        scp upstreambox:/tmp/users.sql /tmp/users.sql
+        # Phase 1: save your upstream account list to a file you can open and check
+        UP="https://mail.example.com"               # your existing upstream server
+        UPAUTH="you@example.com:UPSTREAM_PASSWORD"  # upstream admin login (Basic auth)
+
+        # Fetch the users as JSON, keep just the email addresses, one per line
+        curl -s -u "$UPAUTH" "$UP/admin/mail/users?format=json" \
+          | jq -r '.[].users[].email' > accounts.txt
         ```
-      </Tab>
-      <Tab value="Manual (no direct connection)">
-        Run on your **local machine**:
+
+        Open `accounts.txt` and confirm every user you expect is listed. When it looks right,
+        create the accounts on the fork:
 
         ```bash
-        # Download from the upstream server, then upload to the fork
-        scp root@upstreambox:/tmp/users.sql ./users.sql
-        scp ./users.sql root@newbox:/tmp/users.sql
+        # Phase 2: create each account on the fork with a random temporary password
+        FORK="https://newbox.example.com"   # the new fork server
+        TOKEN="naust_YOUR_WRITE_TOKEN"      # a write-scoped fork API token
+
+        umask 077   # make the password file below readable only by you
+
+        # For every email in the file: make a password, create the user, record the pair
+        while read -r email; do
+          pw=$(openssl rand -hex 16)        # fresh temporary password (hex is safe to paste)
+          # jq builds the JSON body so the quoting is always correct
+          curl -s -o /dev/null -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg e "$email" --arg p "$pw" '{email:$e,password:$p,role:"user"}')" \
+            "$FORK/admin/api/users"
+          echo "$email  $pw"                # print the email and its new password
+        done < accounts.txt | tee accounts-passwords.txt   # and save every pair to a file
         ```
+
+        `accounts-passwords.txt` is your only copy of these passwords - give each user theirs,
+        then delete the file. Every account is created as a regular user; promote admins
+        afterward from **Mail > Users**.
+
+        Recreate aliases separately - they are usually few and their forwarding targets are worth
+        a quick look, so add them in the panel under **Mail > Aliases** or with the single-alias
+        command from the **API, per user** tab.
       </Tab>
     </Tabs>
 
-    Once the file is on the fork server, import it:
-
-    ```bash
-    # On the fork server
-    systemctl stop naust
-    sqlite3 /home/user-data/mail/db/users.sqlite < /tmp/users.sql
-    systemctl start naust
-    ```
-
-    <Callout type="info">
-    The `.dump` command exports `INSERT` statements. If you created test users during
-    the fork install, remove them first to avoid conflicts.
-    </Callout>
+    Confirm each user and alias appears under **Mail > Users** and **Mail > Aliases** in the fork
+    admin panel before moving on.
 
     <Callout type="warn">
-    If the import fails or the admin panel does not work after restarting, stop and do
-    not continue. You can reset the database to a clean state and retry:
-
-    ```bash
-    # Reset the database and reinitialize it
-    systemctl stop naust
-    rm /home/user-data/mail/db/users.sqlite
-    systemctl start naust
-    ```
-
-    If that does not resolve it, restore from the full system backup you took in step 1.
+    Passwords and two-factor methods do not transfer. Every recreated account starts with the
+    temporary password you set here and no MFA - tell each user to change their password and
+    re-enroll TOTP or passkeys after their first login on the fork.
     </Callout>
   </Step>
 

@@ -12,6 +12,8 @@ const config = {
   turbopack: {
     resolveAlias: {
       'fumadocs-ui/components/callout': './app/components/Callout.tsx',
+      fs: './lib/empty-node-shim.js',
+      path: './lib/empty-node-shim.js',
     },
   },
 };

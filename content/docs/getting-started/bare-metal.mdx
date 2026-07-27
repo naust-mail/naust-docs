@@ -72,31 +72,36 @@ Ubuntu 22.04 is still supported but reaches end of life in April 2027.
   </Step>
 
   <Step>
-    ### Create your first mail account
+    ### Create your first admin account
 
-    The installer prompts you to create an admin account at the end of setup. This account
-    gets admin access to the control panel.
+    When setup finishes, it runs `boxctl bootstrap` and prints a one-time setup code, the admin
+    URL, and your server's TLS fingerprint:
 
-    If you miss the prompt or need to add more users later, use the admin panel at
-    `https://your-hostname/admin`.
+    ```
+    Welcome to Naust
+    Setup code        A1B2 C3D4
+    Open              https://mail.example.com/admin/setup?code=A1B2C3D4
+    Code expires      12:34:56 (15 minutes)
+    TLS fingerprint   AA:BB:CC:...
+    ```
+
+    Open the URL in your browser and create your first admin account using that code. This
+    account gets admin access to the control panel.
+
+    <Callout type="info">
+    The setup code is valid for 15 minutes. If it expires, run `sudo boxctl bootstrap` again for
+    a new one. Bootstrap only works while no admin account exists - once you create the first
+    admin, it will not run again. Add more users later from the admin panel.
+    </Callout>
   </Step>
 
   <Step>
     ### Verify setup completed successfully
 
-    When setup finishes, you will see output like:
-
-    ```
-    -----------------------------------------------
-
-    Your Naust is running.
-
-    Please log in to the control panel for further instructions at:
-
-    https://mail.example.com/admin
-    ```
-
-    Open the URL in your browser and log in with the account you created.
+    On first run the TLS certificate is self-signed, so your browser warns you when you open the
+    admin URL. This is expected - accept the exception and finish creating your admin account.
+    Once you are logged in, go to **System > Status Checks** to review the box's health and
+    provision a Let's Encrypt certificate.
   </Step>
 
   <Step>
@@ -117,7 +122,7 @@ Ubuntu 22.04 is still supported but reaches end of life in April 2027.
         check (useful in scripts or monitoring):
 
         ```bash title="non-interactive check"
-        sudo boxctl doctor --check
+        sudo boxctl status
         ```
 
         Exits with a non-zero code if any service is degraded.

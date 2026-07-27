@@ -84,23 +84,28 @@ keep working until that confirmation completes.
 
 ## Turning it off
 
-```bash title="disable encryption at rest for a user"
-sudo /usr/local/lib/naust/management/core/cli.py user encryption disable alice@example.com
-```
+Disabling encryption for a user deletes that user's encryption key slots. It does not decrypt
+mail already stored - any mail encrypted before you disable it becomes permanently
+unrecoverable. Only disable it if the mailbox has no encrypted mail, or you are accepting that
+loss.
 
-This prompts you to type the user's email address to confirm, then deletes that user's
-encryption key slots. It does not decrypt mail already stored - any mail encrypted before you
-run this becomes permanently unrecoverable. Only run it if the mailbox has no encrypted mail, or
-you are accepting that loss.
+To disable it from the host, remove the user's key slots with `boxctl recover`. It asks you to
+retype the account email to confirm:
+
+```bash
+sudo boxctl recover encryption disable you@example.com
+```
 
 ## Checking status
 
-```bash title="check one user"
-sudo /usr/local/lib/naust/management/core/cli.py user encryption status alice@example.com
-```
+A user can see their own encryption status in the admin panel under **Account > Encryption**.
 
-```bash title="list every user with encryption enabled"
-sudo /usr/local/lib/naust/management/core/cli.py user encryption list
+From the host, `boxctl recover` reports one user's key slots or lists every user with encryption
+enabled:
+
+```bash
+sudo boxctl recover encryption status you@example.com
+sudo boxctl recover encryption list
 ```
 
 <Cards>

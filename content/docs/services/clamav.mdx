@@ -50,7 +50,7 @@ ClamAV only scans content up to 20 MB per message. Attachments larger than that 
     From the CLI, run a non-interactive check:
 
     ```bash
-    sudo boxctl doctor --check
+    sudo boxctl status
     ```
 
     ClamAV shows as `✓ Running` when the daemon is active and the socket `/run/clamav/clamd.ctl` exists. It shows as `- Not installed` when `ENABLE_CLAMAV` is not set to `true`.

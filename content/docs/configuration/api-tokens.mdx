@@ -29,8 +29,8 @@ It is a fixed prefix (`naust_`) followed by 64 hex characters (32 random bytes, 
 
 Regardless of scope, tokens have two hard restrictions that cannot be bypassed:
 
-- **Tokens cannot create other tokens.** Only a session-authenticated or Basic Auth admin can call `POST /admin/tokens`. If you try with a token you get `403 API tokens cannot create other API tokens`.
-- **Tokens cannot grant admin privileges.** Calling `POST /admin/mail/users/privileges/add` with `privilege=admin` while authenticated as a token returns `403 API tokens cannot grant admin privileges`.
+- **Tokens cannot create other tokens.** Token creation is session-only (`POST /admin/api/tokens` requires an interactive session, not a token). A token calling it gets `403 this operation requires an interactive session`.
+- **Tokens cannot grant admin privileges.** Creating an admin user (`POST /admin/api/users` with `role=admin`) or promoting one (`PATCH /admin/api/users/<email>` with `role=admin`) while authenticated as a token returns `403 granting admin requires an interactive session`. The same gate covers setting an existing admin's password.
 
 A write-scoped token can do almost everything else an admin session can - add users, change passwords, configure relays, trigger DNS updates.
 
@@ -68,7 +68,7 @@ Send the token as a Bearer token in the `Authorization` header:
 
 ```bash
 curl -H "Authorization: Bearer naust_your_token_here" \
-  https://mail.example.com/admin/mail/users?format=json
+  https://mail.example.com/admin/api/users
 ```
 
 The same pattern works for any HTTP client or library. There is no session or cookie involved - each request is authenticated independently.
@@ -80,23 +80,27 @@ TOKEN="naust_your_token_here"
 HOST="https://mail.example.com"
 
 curl -s -H "Authorization: Bearer $TOKEN" \
-  "$HOST/admin/mail/users?format=json" | jq .
+  "$HOST/admin/api/users" | jq .
 ```
 
 ### Example: check system status
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" \
-  "$HOST/admin/system/status"
+  "$HOST/admin/api/system/checks"
 ```
 
 ### Example: add a mail alias (write scope required)
 
+The API takes a JSON body: `source` is the alias address, `destinations` is the list it
+forwards to.
+
 ```bash
 curl -s -X POST \
   -H "Authorization: Bearer $TOKEN" \
-  -d "address=support@example.com&forwards_to=admin@example.com" \
-  "$HOST/admin/mail/aliases/add"
+  -H "Content-Type: application/json" \
+  -d '{"source":"support@example.com","destinations":["admin@example.com"]}' \
+  "$HOST/admin/api/aliases"
 ```
 
 ## Revoking a token

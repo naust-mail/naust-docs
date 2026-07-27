@@ -54,7 +54,7 @@ FileBrowser is memory-light compared to ClamAV, but it is another process to kee
 
 ## How authentication works
 
-FileBrowser uses a hook-based auth mode rather than its own user database. When you log in, FileBrowser calls a hook script with your credentials. That script calls the management daemon's `/auth/verify` endpoint, which checks the credentials against Dovecot.
+FileBrowser uses a hook-based auth mode rather than its own user database. When you log in, FileBrowser calls a hook script with your credentials. That script calls the management daemon's `/internal/auth/verify` endpoint, which checks the credentials against Dovecot.
 
 If verification succeeds, the hook returns a scoped file path: each user's files are isolated to their own subdirectory inside `/home/user-data/files/`. The directory name is the SHA-256 hash of the user's email address, so no email addresses are visible in the filesystem.
 
@@ -80,16 +80,12 @@ FileBrowser auth proxies through it:
 <Tabs items={['Bare metal', 'Docker']} groupId="deployment" persist>
   <Tab value="Bare metal">
     ```bash
-    systemctl status naust
+    systemctl status naust-managerd
     systemctl status filebrowser
     journalctl -u filebrowser -n 30
     ```
 
-    You can also check whether FileBrowser is enabled through the management CLI:
-
-    ```bash
-    sudo /usr/local/lib/naust/management/core/cli.py filebrowser status
-    ```
+    For an overall service-health view, run `boxctl doctor`.
   </Tab>
   <Tab value="Docker">
     ```bash

@@ -1,0 +1,57 @@
+---
+title: Architecture
+description: The module layout and the pluggable provider interfaces.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+naust-jmap splits by responsibility, not by feature. `core/` owns protocol correctness and is
+the only required import; everything else - which datatypes you serve, which backend stores
+them, which blob store and auth you use - is opt-in, chosen by what you import.
+
+## Layout
+
+| Directory | Contents | Import it? |
+|---|---|---|
+| `core/` | Runtime library, stdlib-only forever | Always |
+| `core/providers/` | Interfaces the runtime needs (below), each with a built-in implementation | Pick or implement |
+| `drivers/` | Third-party-backed provider implementations (sqlite, postgres) | At most one or two |
+| `datatypes/` | JMAP datatypes on top of the runtime (mail first) | Only what you serve |
+| `capabilities/` | Optional protocol capabilities beside the core endpoints (`websocket` first, [RFC 8887](/naust-jmap/websocket)) | Import what you want |
+| `examples/` | Runnable servers (`quickstart`, `mailserver`) | Read |
+
+Selection is by import: unimported code is absent from both the binary and the dependency graph.
+No builder tool, no runtime flags.
+
+## Providers
+
+| Provider | Interface | Built-in |
+|---|---|---|
+| Storage | `backend.Backend` | `memory` (core); `sqlite`, `postgres` (`drivers/`) |
+| Blobs | `blob.Store` | `kvstore`, `chunkstore`, `fsstore` |
+| Leases | `lease.Manager` | `NewInProcess` (single process); `NewStoreLease` (any backend, safe across a [fleet](/naust-jmap/fleet)) |
+| Notifications | `notify.Notifier` | `NewInProcess`; `postgres.OpenHints` crosses instances in a [fleet](/naust-jmap/fleet) |
+| Auth | `auth.Authenticator` | none shipped - implement against your own credential store (see [Auth](/naust-jmap/auth)) |
+
+### Blob stores
+
+| Store | Shape | Pick it when |
+|---|---|---|
+| `kvstore` | One value per blob | Blobs are small and bounded in size/concurrency. Fewest writes, transactional. |
+| `chunkstore` | Fixed-size pieces + manifest | Blob size unknown or large. Flat memory use. Mail's default. |
+| `fsstore` | One file per blob | Large-blob throughput over transactional coupling. |
+
+<Callout type="warn" title="kvstore memory is attacker-controlled">
+Peak memory = blob size x concurrent writers, both client-chosen. Measured: 16 concurrent 16 MiB
+deliveries = ~162 MiB (`chunkstore`) vs ~1.1 GiB (`kvstore`). Only use `kvstore` where you bound
+both factors.
+</Callout>
+
+No fixed size crossover between `kvstore` and `chunkstore` - it depends on the backend and write
+concurrency. On SQLite at 32 writers: `kvstore` ~40% faster at 4 KiB, even at 64 KiB,
+`chunkstore` ~3x faster at 1 MiB. Measure your own backend.
+
+## Next
+
+- [Mail](/naust-jmap/mail) - the sqlite/postgres + chunkstore pairing in production
+- [Fleet](/naust-jmap/fleet) - running more than one instance against shared Postgres

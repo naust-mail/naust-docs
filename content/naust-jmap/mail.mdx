@@ -1,0 +1,215 @@
+---
+title: Mail
+description: The RFC 8621 mail module - run a real server, and the calls it makes where the spec is silent.
+---
+
+import { Steps, Step } from 'fumadocs-ui/components/steps';
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
+
+Mail (RFC 8621) adds Mailbox, Thread, Email, Identity, and EmailSubmission on top of the runtime,
+plus delivery (LMTP, HTTP ingest) and a sending worker with SMTP relay. Sending is deny-by-default
+via `SendPolicy`. Full method status: [Reference](/naust-jmap/reference).
+
+[`examples/mailserver`](https://github.com/naust-mail/naust-jmap/blob/main/examples/mailserver/main.go)
+is the integration counterpart to [Quickstart](/naust-jmap/quickstart): the whole mail plugin
+wired to a real backend (sqlite or postgres) and a real delivery path, as one process.
+
+## Run it
+
+<Steps>
+<Step>
+### Start the server
+
+```sh
+# writes ./naust-mail.db; JMAP on :8080, LMTP on 127.0.0.1:2400, HTTP ingest on /ingest
+go run ./examples/mailserver
+```
+
+Swap `-postgres 'postgres://...'` for `-db` to run over Postgres instead - several instances may
+share one database as a [fleet](/naust-jmap/fleet).
+</Step>
+<Step>
+### Log in
+
+Quickstart's demo checks Basic auth (user:password) on every request, running argon2id each time.
+argon2id is deliberately slow, so that cost sets a hard ceiling on request throughput. Here you
+log in once and reuse a bearer token instead:
+
+```sh
+# argon2id runs once here, not on every request
+TOKEN=$(curl -s -X POST -u demo@example.com:demo http://localhost:8080/login)
+```
+</Step>
+<Step>
+### Create an Inbox
+
+A fresh account has no mailboxes, and delivery to an account with no inbox-role Mailbox tempfails
+by design - so this is required once:
+
+```sh
+# Mailbox/set create, role "inbox"
+curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8080/api \
+  -H 'Content-Type: application/json' -d '{
+    "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+    "methodCalls": [["Mailbox/set", {"accountId": "Ademo",
+      "create": {"i": {"name": "Inbox", "role": "inbox"}}}, "0"]]
+  }'
+```
+
+<Accordions type="single">
+<Accordion title="Expected output">
+
+```json
+{
+  "methodResponses": [
+    ["Mailbox/set", {
+      "accountId": "Ademo",
+      "oldState": "0",
+      "newState": "2",
+      "created": {
+        "i": {
+          "id": "N06FRZ9VBATT01ZZE3431N0Q10C",
+          "parentId": null,
+          "sortOrder": 0,
+          "isSubscribed": true,
+          "totalEmails": 0,
+          "unreadEmails": 0,
+          "totalThreads": 0,
+          "unreadThreads": 0
+        }
+      }
+    }, "0"]
+  ],
+  "sessionState": "ee9142a4882d"
+}
+```
+
+</Accordion>
+</Accordions>
+</Step>
+<Step>
+### Deliver a message
+
+Over HTTP ingest - envelope in headers, a raw RFC 5322 message as the body:
+
+```sh
+# a minimal RFC 5322 message
+cat > /tmp/msg.eml <<'EOF'
+From: a@example.net
+To: demo@example.com
+Subject: hi
+Message-ID: <1@example.net>
+
+first message
+EOF
+```
+
+```sh
+# deliver it over HTTP ingest
+curl -s http://localhost:8080/ingest \
+  -H 'X-Naust-Mail-From: a@example.net' \
+  -H 'X-Naust-Rcpt-To: demo@example.com' \
+  --data-binary @/tmp/msg.eml
+```
+
+Or over LMTP exactly as Postfix would (RFC 2033), e.g. with `swaks`:
+
+```sh
+# deliver the same message over LMTP
+swaks --server 127.0.0.1:2400 --protocol LMTP \
+  --from a@example.net --to demo@example.com --header 'Subject: hi'
+```
+</Step>
+<Step>
+### Read it back
+
+Query for the message and fetch it in one round trip, same back-reference mechanism as
+[Quickstart](/naust-jmap/quickstart):
+
+```sh
+# Email/query newest-first, then Email/get the ids it found
+curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8080/api \
+  -H 'Content-Type: application/json' -d '{
+    "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+    "methodCalls": [
+      ["Email/query", {"accountId": "Ademo", "collapseThreads": true,
+        "sort": [{"property": "receivedAt", "isAscending": false}]}, "0"],
+      ["Email/get", {"accountId": "Ademo", "#ids":
+        {"resultOf": "0", "name": "Email/query", "path": "/ids"},
+        "properties": ["subject", "from", "receivedAt", "preview"]}, "1"]
+    ]
+  }'
+```
+
+<Accordions type="single">
+<Accordion title="Expected output">
+
+```json
+{
+  "methodResponses": [
+    ["Email/query", {
+      "accountId": "Ademo",
+      "queryState": "2c52c2f48f0912fc",
+      "canCalculateChanges": false,
+      "position": 0,
+      "ids": ["N06FRZ9XBMKG861KTRYJPBCAAR4"],
+      "limit": 500
+    }, "0"],
+    ["Email/get", {
+      "accountId": "Ademo",
+      "state": "3",
+      "list": [
+        {
+          "id": "N06FRZ9XBMKG861KTRYJPBCAAR4",
+          "subject": "hi",
+          "from": [{ "name": null, "email": "a@example.net" }],
+          "receivedAt": "2026-07-23T15:45:58Z",
+          "preview": "first message"
+        }
+      ],
+      "notFound": []
+    }, "1"]
+  ],
+  "sessionState": "ee9142a4882d"
+}
+```
+
+</Accordion>
+</Accordions>
+
+Watch the same happen live instead - `EmailDelivery` advances on new mail alone
+(RFC 8621 section 1.5):
+
+```sh
+# watch push events as mail arrives
+curl -s -H "Authorization: Bearer $TOKEN" \
+  'http://localhost:8080/eventsource?types=EmailDelivery,Email&closeafter=no&ping=30'
+```
+</Step>
+<Step>
+### Send (optional)
+
+`demo@example.com` can already send mail, no setup needed. By default the server only delivers
+sends to local accounts (loopback). Add `-relay host:port` to relay outbound for real.
+</Step>
+</Steps>
+
+## Where the spec is silent
+
+| Behavior | Choice |
+|---|---|
+| Thread merging | Never. A late message joins the first matching Thread; Thread id is immutable (matches Gmail; RFC 8621 section 3 leaves the algorithm server-defined). |
+| Unread Thread counts | Trash-aware (the "quality" method, section 2): mail only in Trash doesn't mark a conversation unread elsewhere, or vice versa. No toggle - counts are incremental, so switching needs a full recount. |
+| Compose (`Email/set` create) | Rejects (`invalidProperties`) if the message can't be generated faithfully from RFC 5322 - no silent fixups. `mail.WithMessageIDDomain` is explicit config, never guessed from a hostname. |
+| Sending queue | No separate queue: `EmailSubmission` rows carry a due-time index, scanned by the sending worker (default every minute). Claims are lease-verified, so workers never double-send; retries back off, abandonment needs both `GiveUpAfter` age and `MinAttempts` tries. |
+| Undo send | Cancel-before-relay: `undoStatus` stays `pending` until handed to the smarthost. FUTURERELEASE (RFC 4865) holds are `sendAt` in the queue, not parked on the smarthost; holds past `maxDelayedSend` are rejected, not clamped. |
+
+Search is pluggable (`mail.Searcher`); built-in is case-insensitive substring match.
+
+## Roadmap
+
+Tagged at v0.1.0 (pre-1.0, breaking changes may still land in minor bumps). DSN/MDN ingestion into
+`EmailSubmission` and `VacationResponse` have both shipped. Coming next, in order:
+
+- MDN send/parse (RFC 9007), S/MIME verification (RFC 9219), and quotas (RFC 9425) as further
+  RFC 8621-family modules

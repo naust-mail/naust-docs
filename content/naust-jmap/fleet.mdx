@@ -1,0 +1,76 @@
+---
+title: Fleet
+description: Running more than one instance against a shared Postgres database.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+A fleet is several naust-jmap instances sharing one Postgres database: any instance can handle any
+account's request, with no account-to-instance routing or sharding needed.
+
+Put a plain load balancer in front. Requests for the same account can land on different instances
+from one call to the next - that's fine, the per-account writer lease keeps concurrent writes safe
+regardless of which instance sees them.
+
+Turn it on with `-postgres` on
+[`examples/mailserver`](https://github.com/naust-mail/naust-jmap/blob/main/examples/mailserver/main.go),
+which swaps in `drivers/postgres` instead of `drivers/sqlite`.
+
+## Why
+
+- **Redundancy.** Any instance can handle any request, so if one instance goes down, the others keep serving.
+- **Rolling deploys.** Instances can be upgraded one at a time without downtime.
+- **More throughput.** Requests are distributed across instances, so a fleet handles more than a single instance.
+
+Limitations:
+- **Depends on one Postgres database.** If it goes down, the whole fleet is down. Postgres is
+  mature and reliable, but it's still a single point of failure.
+- **An extra connection per instance.** The hint transport dials a dedicated LISTEN connection
+  outside the normal pool, so N instances means N extra connections beyond your usual pool sizing.
+- **No SQLite-to-Postgres migration path.** `-postgres` replaces the backend entirely; moving an
+  existing SQLite deployment's data over has no built-in tool today.
+
+## What changes
+
+| Piece | Single instance | Fleet |
+|---|---|---|
+| Writer lease | `lease.NewInProcess` | `lease.NewStoreLease` - instances exclude each other at `Acquire`, not just fence at commit |
+| Change / lease-wake notifications | `notify.NewInProcess` | `postgres.OpenHints` - LISTEN/NOTIFY transport, crosses instances |
+| Webpush sending, periodic maintenance | runs trivially - nothing else is running | `lease.RunSingleton` elects exactly one instance |
+
+## Wiring
+
+```go
+pgStore, _ := postgres.Open(ctx, dsn)
+hints, _ := postgres.OpenHints(ctx, pgStore)
+
+leases := lease.NewStoreLease(pgStore, lease.StoreLeaseConfig{Waker: hints.Waker()})
+notifier := hints.Notifier()
+db := objectdb.New(pgStore, leases)
+
+// exactly one instance sends webpush; a crashed holder's claim expires and
+// another instance takes over
+go lease.RunSingleton(ctx, pgStore, "webpush/0", lease.SingletonConfig{}, func(ctx context.Context) {
+    srv.SetWebpushActive(ctx, true)
+    <-ctx.Done()
+    srv.SetWebpushActive(context.Background(), false)
+})
+```
+
+`mailserver` runs a second `RunSingleton` the same way for periodic maintenance (blob sweeping,
+due submissions), so a fleet doesn't repeat the same scans on every node.
+
+## Guarantee
+
+<Callout type="info">
+None of this is required for correctness. Any number of instances sharing one Postgres database
+already read and write safely, from Postgres's own transactions alone. Hints and election only
+add throughput (skip a poll interval) and coordination (avoid duplicate webpush POSTs or
+maintenance scans) - a dropped hint costs latency, and a slow election costs one harmless
+duplicate or delayed webpush POST (RFC 8620 section 7.2 tolerates both), never a wrong result.
+</Callout>
+
+## Next
+
+- [Architecture](/naust-jmap/architecture) - the Lease and Notification provider interfaces this builds on
+- [Mail](/naust-jmap/mail) - run a single instance first

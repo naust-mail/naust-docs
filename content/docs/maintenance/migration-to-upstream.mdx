@@ -22,13 +22,13 @@ Do this migration by running both servers in parallel. Do not shut down this for
 | Status | What | Notes |
 |:------:|:-----|-------|
 | ✅ | Email (all mailboxes) | Copied with rsync - no conversion needed |
-| ✅ | User accounts and aliases | Same database schema; path differs (handled in step 3) |
+| ⚠️ | User accounts and aliases | No file copy - recreated on the upstream server through its admin API (user-database step). Passwords cannot be carried over |
 | ✅ | DKIM signing keys | Same file path on both servers; DKIM DNS record does not change |
 | ✅ | TLS certificates | Can be copied, or Let's Encrypt will re-issue automatically once DNS points at the new server |
 | ✅ | Backups (duplicity) | Upstream can read your existing duplicity backup history |
-| ✅ | Two-factor authentication (TOTP) | Same schema; test logins before cutting over DNS |
-| ⚠️ | Contacts and calendars (CalDAV/CardDAV) | Export script produces standard vCard/iCal files you import into Nextcloud (step 5) |
-| ⚠️ | Passkeys | Upstream has no passkey support; affected users need a password set before the switch (step 6) |
+| ❌ | Two-factor authentication (TOTP) | Not transferable through the API - users re-enroll TOTP on the upstream server after migration |
+| ⚠️ | Contacts and calendars (CalDAV/CardDAV) | Export script produces standard vCard/iCal files you import into Nextcloud (DAV-export step) |
+| ⚠️ | Passkeys | Upstream has no passkey support. Every account is recreated with a new password (user-database step), so passkey-only users can still log in |
 | ❌ | Backups (restic) | Upstream uses duplicity only |
 | ❌ | Spam filter training | This fork uses rspamd; upstream uses SpamAssassin - training data is not portable |
 | ❌ | API tokens | Upstream has no token system; scripts must switch to HTTP Basic Auth |
@@ -97,7 +97,7 @@ Do this migration by running both servers in parallel. Do not shut down this for
           rsync -az -e "ssh -i ~/.ssh/migration_key" /home/user-data/mail/mailboxes/ newbox:/home/user-data/mail/mailboxes/
           ```
 
-          Remove `~/.ssh/migration_key` from both servers after the migration is fully complete (after step 9).
+          Remove `~/.ssh/migration_key` from both servers after the migration is fully complete (after the DNS switch).
         </Callout>
       </Tab>
       <Tab value="rsync (pull)">
@@ -122,7 +122,7 @@ Do this migration by running both servers in parallel. Do not shut down this for
           rsync -az -e "ssh -i ~/.ssh/migration_key" forkbox:/home/user-data/mail/mailboxes/ /home/user-data/mail/mailboxes/
           ```
 
-          Remove `~/.ssh/migration_key` from both servers after the migration is fully complete (after step 9).
+          Remove `~/.ssh/migration_key` from both servers after the migration is fully complete (after the DNS switch).
         </Callout>
       </Tab>
       <Tab value="Manual (no direct connection)">
@@ -148,78 +148,97 @@ Do this migration by running both servers in parallel. Do not shut down this for
   </Step>
 
   <Step>
-    ### Copy the user database
+    ### Recreate accounts on the upstream server
 
-    The database paths differ between the fork and upstream:
+    This fork keeps accounts in the management daemon's own store, which upstream cannot read,
+    and both servers hash passwords on creation - so passwords cannot be carried over. List the
+    accounts on the fork, then recreate them on the upstream server with new passwords.
 
-    - **Fork:** `/home/user-data/mail/db/users.sqlite`
-    - **Upstream:** `/home/user-data/mail/users.sqlite`
+    There are three ways to do this, from simplest to most automated. The two API options read
+    your accounts from the fork with a write-scoped token (see
+    [API Tokens](/docs/configuration/api-tokens)) and create them on upstream with its admin login.
 
-    First, export the tables on the **fork server**:
-
-    ```bash
-    # Export users, aliases, and MFA records to a SQL dump
-    sqlite3 /home/user-data/mail/db/users.sqlite ".dump users" > /tmp/users.sql
-    sqlite3 /home/user-data/mail/db/users.sqlite ".dump aliases" >> /tmp/users.sql
-    sqlite3 /home/user-data/mail/db/users.sqlite ".dump auto_aliases" >> /tmp/users.sql
-    sqlite3 /home/user-data/mail/db/users.sqlite ".dump mfa" >> /tmp/users.sql  # TOTP only; passkeys are stored in webauthn_credentials which is not exported
-    ```
-
-    Then transfer `/tmp/users.sql` to the upstream server:
-
-    <Tabs items={['scp (push)', 'scp (pull)', 'Manual (no direct connection)']} groupId="file-transfer">
-      <Tab value="scp (push)">
-        Run on the **fork server**:
+    <Tabs items={['Admin panel', 'API, per user', 'API, bulk script']} groupId="account-recreate">
+      <Tab value="Admin panel">
+        The simplest way, and fine for most boxes. Using your **fork** server's **Mail > Users**
+        list as a reference, add each account on the **upstream** panel under **Mail > Users**
+        with a temporary password, and recreate aliases under **Mail > Aliases**.
+      </Tab>
+      <Tab value="API, per user">
+        Handy if you would rather work from the shell. List the accounts on the **fork server**,
+        then create each on the upstream server with a temporary password.
 
         ```bash
-        # Transfer the dump to the upstream server
-        scp /tmp/users.sql newbox:/tmp/users.sql
+        # List the fork users as JSON (aliases are at /admin/api/aliases)
+        curl -s -H "Authorization: Bearer naust_YOUR_TOKEN" \
+          "https://mail.example.com/admin/api/users"
+        ```
+
+        ```bash
+        # Create one account on upstream - run once per user
+        curl -s -X POST -u you@example.com:UPSTREAM_PASSWORD \
+          -d "email=alice@example.com&password=CHANGE_ME" \
+          "https://mail.example.com/admin/mail/users/add"
+        ```
+
+        Recreate each alias the same way (read the source list from `GET /admin/api/aliases` on
+        the fork):
+
+        ```bash
+        # Create one alias on upstream - run once per alias
+        curl -s -X POST -u you@example.com:UPSTREAM_PASSWORD \
+          -d "address=support@example.com&forwards_to=alice@example.com" \
+          "https://mail.example.com/admin/mail/aliases/add"
         ```
       </Tab>
-      <Tab value="scp (pull)">
-        Run on the **upstream server**:
+      <Tab value="API, bulk script">
+        For a lot of users, do it in two phases: export the list to a file you can review, then
+        create every account from that file. Nothing is written to upstream until phase 2.
 
         ```bash
-        # Pull the dump from the fork server
-        scp forkbox:/tmp/users.sql /tmp/users.sql
+        # Phase 1: save your fork account list to a file you can open and check
+        FORK="https://mail.example.com"   # your existing fork server
+        TOKEN="naust_YOUR_TOKEN"          # a fork API token (read scope is enough here)
+
+        # Fetch the users as JSON, keep just the email addresses, one per line
+        curl -s -H "Authorization: Bearer $TOKEN" "$FORK/admin/api/users" \
+          | jq -r '.users[].email' > accounts.txt
         ```
-      </Tab>
-      <Tab value="Manual (no direct connection)">
-        Run on your **local machine**:
+
+        Open `accounts.txt` and confirm every user you expect is listed. When it looks right,
+        create the accounts on the upstream server:
 
         ```bash
-        # Download from the fork server, then upload to the upstream server
-        scp root@forkbox:/tmp/users.sql ./users.sql
-        scp ./users.sql root@newbox:/tmp/users.sql
+        # Phase 2: create each account on upstream with a random temporary password
+        UP="https://newbox.example.com"             # the new upstream server
+        UPAUTH="you@example.com:UPSTREAM_PASSWORD"  # upstream admin login (Basic auth)
+
+        umask 077   # make the password file below readable only by you
+
+        # For every email in the file: make a password, create the user, record the pair
+        while read -r email; do
+          pw=$(openssl rand -hex 16)                # fresh temporary password (hex is safe to paste)
+          curl -s -o /dev/null -X POST -u "$UPAUTH" \
+            -d "email=$email&password=$pw" "$UP/admin/mail/users/add"
+          echo "$email  $pw"                        # print the email and its new password
+        done < accounts.txt | tee accounts-passwords.txt   # and save every pair to a file
         ```
+
+        `accounts-passwords.txt` is your only copy of these passwords - give each user theirs,
+        then delete the file. Upstream keeps the admin account you made during its own install;
+        promote any others from the upstream admin panel.
+
+        Recreate aliases separately - they are usually few and their forwarding targets are worth
+        a quick look, so add them in the panel under **Mail > Aliases** or with the single-alias
+        command from the **API, per user** tab.
       </Tab>
     </Tabs>
 
-    Once the file is on the upstream server, import it:
-
-    ```bash
-    # On the upstream server
-    systemctl stop mailinabox
-    sqlite3 /home/user-data/mail/users.sqlite < /tmp/users.sql
-    systemctl start mailinabox
-    ```
-
-    <Callout type="info">
-    The `.dump` command exports `INSERT` statements. Importing appends to any existing rows. If you created test users during the upstream install, remove them first to avoid conflicts.
-    </Callout>
-
     <Callout type="warn">
-    If the import fails or the admin panel does not work after restarting, stop and do
-    not continue. You can reset the database to a clean state and retry:
-
-    ```bash
-    # Reset the database and reinitialize it
-    systemctl stop mailinabox
-    rm /home/user-data/mail/users.sqlite
-    systemctl start mailinabox
-    ```
-
-    If that does not resolve it, restore from the full system backup you took in step 1.
+    Passwords and two-factor methods do not transfer. Every recreated account starts with the
+    temporary password you set here and no MFA - each user changes their password and re-enrolls
+    TOTP on the upstream server after migration. This also covers passkey-only users, who now
+    have a working password on the new box.
     </Callout>
   </Step>
 
@@ -323,32 +342,6 @@ Do this migration by running both servers in parallel. Do not shut down this for
     <Callout type="info">
     Users who have never logged into Rav webmail will not have a database - the script will skip them and say so. Only users who have actively used contacts or calendar will have data to export.
     </Callout>
-  </Step>
-
-  <Step>
-    ### Handle passkey-only users
-
-    Upstream does not support passkeys. Users who only have a passkey and no password cannot log in after migration. Find and fix them before the switch.
-
-    Check which users have passkeys registered across all accounts at once:
-
-    ```bash
-    # List all users who have at least one passkey registered
-    sqlite3 /home/user-data/mail/db/users.sqlite \
-      "SELECT u.email FROM users u JOIN webauthn_credentials w ON w.user_id = u.id GROUP BY u.email;"
-    ```
-
-    For any user whose only login method is a passkey, remove all MFA and set a temporary password so they can still log in:
-
-    ```bash
-    # Remove all MFA (including passkeys) for the user
-    sudo /usr/local/lib/naust/management/core/cli.py user mfa disable user@example.com
-
-    # Set a temporary password they can change after migration
-    sudo /usr/local/lib/naust/management/core/cli.py user password user@example.com
-    ```
-
-    These users can set a new password after migration via the upstream admin panel or by contacting you.
   </Step>
 
   <Step>
