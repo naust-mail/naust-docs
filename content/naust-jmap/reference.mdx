@@ -27,6 +27,7 @@ written per type.
 | Blobs | Upload/download endpoints, `Blob/copy` | Yes | Reference tracking and unreferenced-blob sweeping |
 | Push | EventSource (`/eventsource`) | Yes | `types`, `closeafter`, `ping` arguments |
 | Push | `PushSubscription` webhooks | Yes | Verification flow, RFC 8291 payload encryption |
+| Transport | JMAP over [WebSocket](/naust-jmap/websocket) (RFC 8887) | Yes | `jmap` subprotocol, request `id` correlation, socket push; no `pushState` (snapshot covers reconnection) |
 
 ## RFC 8621 (mail)
 
@@ -49,7 +50,9 @@ written per type.
 | `EmailSubmission` (all methods) | Yes | section 7 envelope derivation, section 7.5 error taxonomy, `onSuccessUpdateEmail/Destroy` |
 | Sending worker + SMTP relay | Yes | records-as-queue worker (see [Mail](/naust-jmap/mail)); reference `Submitter` over SMTP, RFC 3461 |
 | FUTURERELEASE (RFC 4865) | Yes | native holds via `sendAt`; over-limit or conflicting holds rejected, not clamped |
-| `VacationResponse` | Yes | own capability (section 8), DSN/MDN-driven state transitions (see [Mail](/naust-jmap/mail)) |
+| Trace stamping at delivery | Yes | `Return-Path` + `Received` prefixed as the message streams in (RFC 5321 section 4.4); no FOR clause |
+| DSN/MDN ingestion | Yes | ENVID = submission id (RFC 3461); RFC 3464/8098 parsed into `deliveryStatus`/`dsnBlobIds`/`mdnBlobIds` |
+| `VacationResponse/get`, `/set` | Yes | own capability, section 8 singleton; delivery-side responder per RFC 3834 through the one submission queue (see [Mail](/naust-jmap/mail)) |
 | Mail/Submission capability objects | Yes | `maxMailboxesPerEmail`, `maxSizeAttachmentsPerEmail`, `maxDelayedSend`, etc. (sections 1.3.1/1.3.2) |
 
 MDN (RFC 9007), S/MIME verification (RFC 9219), and quotas (RFC 9425) are later datatype
