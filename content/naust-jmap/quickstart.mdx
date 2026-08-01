@@ -11,13 +11,13 @@ Requires Go 1.24+. To run the example below, clone
 module instead:
 
 ```sh
-go get github.com/naust-mail/naust-jmap/core@v0.1.0
+go get github.com/naust-mail/naust-jmap/core
 ```
 
 <Callout type="info">
-Tagged at v0.1.0 (pre-1.0, breaking changes may still land in minor bumps). Each module tags
-independently - pin `drivers/sqlite`, `datatypes/mail`, or `capabilities/websocket` the same way
-if you import them directly.
+Pre-1.0: breaking changes may still land in minor bumps. Each module tags
+independently - `go get` `drivers/sqlite`, `datatypes/mail`, or `capabilities/websocket` the same
+way if you import them directly, and pin versions in your `go.mod`.
 </Callout>
 
 ## The server

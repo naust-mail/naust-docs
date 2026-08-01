@@ -204,11 +204,11 @@ sends to local accounts (loopback). Add `-relay host:port` to relay outbound for
 | Sending queue | No separate queue: `EmailSubmission` rows carry a due-time index, scanned by the sending worker (default every minute). Claims are lease-verified, so workers never double-send; retries back off, abandonment needs both `GiveUpAfter` age and `MinAttempts` tries. |
 | Undo send | Cancel-before-relay: `undoStatus` stays `pending` until handed to the smarthost. FUTURERELEASE (RFC 4865) holds are `sendAt` in the queue, not parked on the smarthost; holds past `maxDelayedSend` are rejected, not clamped. |
 
-Search is pluggable (`mail.Searcher`); built-in is case-insensitive substring match.
+Search is pluggable (`mail.Searcher`); pass `search.New(blobs)` (package `datatypes/mail/search`) for the built-in case-insensitive substring match. A nil searcher is a registration error, not a default.
 
 ## Roadmap
 
-Tagged at v0.1.0 (pre-1.0, breaking changes may still land in minor bumps). DSN/MDN ingestion into
+Tagged at v0.2.0 (pre-1.0, breaking changes may still land in minor bumps). DSN/MDN ingestion into
 `EmailSubmission` and `VacationResponse` have both shipped. Coming next, in order:
 
 - MDN send/parse (RFC 9007), S/MIME verification (RFC 9219), and quotas (RFC 9425) as further

@@ -44,11 +44,11 @@ written per type.
 | `Email/import`, `Email/parse` | Yes | ingest a blob; parse without storing (`notParsable`, section 4.9, not yet split from serverFail) |
 | `Email/copy` | Yes | cross-account copy with `onSuccessDestroyOriginal` |
 | `SearchSnippet/get` | Yes | highlighted subject and body preview |
-| Delivery (LMTP, HTTP ingest) | Yes | transport-agnostic `Deliverer`; RFC 2033 LMTP; host-provided recipient `Resolver` |
+| Delivery (LMTP, HTTP ingest) | Yes | transport-agnostic `deliver.Deliverer`; RFC 2033 LMTP; host-provided recipient `deliver.Resolver` |
 | `EmailDelivery` push type | Yes | section 1.5 method-less push; state advances on new mail only |
 | `Identity/get`, `/changes`, `/set` | Yes | section 6 defaults, `SendPolicy`-gated creation, immutable `email` |
 | `EmailSubmission` (all methods) | Yes | section 7 envelope derivation, section 7.5 error taxonomy, `onSuccessUpdateEmail/Destroy` |
-| Sending worker + SMTP relay | Yes | records-as-queue worker (see [Mail](/naust-jmap/mail)); reference `Submitter` over SMTP, RFC 3461 |
+| Sending worker + SMTP relay | Yes | records-as-queue worker (see [Mail](/naust-jmap/mail)); reference `submit.Submitter` over SMTP, RFC 3461 |
 | FUTURERELEASE (RFC 4865) | Yes | native holds via `sendAt`; over-limit or conflicting holds rejected, not clamped |
 | Trace stamping at delivery | Yes | `Return-Path` + `Received` prefixed as the message streams in (RFC 5321 section 4.4); no FOR clause |
 | DSN/MDN ingestion | Yes | ENVID = submission id (RFC 3461); RFC 3464/8098 parsed into `deliveryStatus`/`dsnBlobIds`/`mdnBlobIds` |
