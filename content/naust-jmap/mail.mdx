@@ -200,7 +200,7 @@ sends to local accounts (loopback). Add `-relay host:port` to relay outbound for
 |---|---|
 | Thread merging | Never. A late message joins the first matching Thread; Thread id is immutable (matches Gmail; RFC 8621 section 3 leaves the algorithm server-defined). |
 | Unread Thread counts | Trash-aware (the "quality" method, section 2): mail only in Trash doesn't mark a conversation unread elsewhere, or vice versa. No toggle - counts are incremental, so switching needs a full recount. |
-| Compose (`Email/set` create) | Rejects (`invalidProperties`) if the message can't be generated faithfully from RFC 5322 - no silent fixups. `mail.WithMessageIDDomain` is explicit config, never guessed from a hostname. |
+| Compose (`Email/set` create) | Rejects (`invalidProperties`) if the message can't be generated faithfully from RFC 5322 - no silent fixups. `EmailConfig.MessageIDDomain` is explicit config, never guessed from a hostname. |
 | Sending queue | No separate queue: `EmailSubmission` rows carry a due-time index, scanned by the sending worker (default every minute). Claims are lease-verified, so workers never double-send; retries back off, abandonment needs both `GiveUpAfter` age and `MinAttempts` tries. |
 | Undo send | Cancel-before-relay: `undoStatus` stays `pending` until handed to the smarthost. FUTURERELEASE (RFC 4865) holds are `sendAt` in the queue, not parked on the smarthost; holds past `maxDelayedSend` are rejected, not clamped. |
 
@@ -208,8 +208,9 @@ Search is pluggable (`mail.Searcher`); pass `search.New(blobs)` (package `dataty
 
 ## Roadmap
 
-Tagged at v0.2.0 (pre-1.0, breaking changes may still land in minor bumps). DSN/MDN ingestion into
-`EmailSubmission` and `VacationResponse` have both shipped. Coming next, in order:
+Tagged at v0.3.2 (pre-1.0, breaking changes may still land in minor bumps). DSN/MDN ingestion into
+`EmailSubmission` and `VacationResponse` have both shipped; MDN send/parse (RFC 9007) is the
+separate `capabilities/mdn` module, built on this module's public seams. Coming next, in order:
 
-- MDN send/parse (RFC 9007), S/MIME verification (RFC 9219), and quotas (RFC 9425) as further
+- S/MIME verification (RFC 9219) and quotas (RFC 9425) as further
   RFC 8621-family modules

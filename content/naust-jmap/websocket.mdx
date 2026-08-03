@@ -16,7 +16,9 @@ wires it alongside the rest of the server:
 
 ```go
 // Reuses the server and the same auth.Authenticator already protecting /api.
-ws := websocket.NewHandler(srv, users)
+// Browser pages are admitted same-origin by default; set Config.Origins to
+// admit other origins.
+ws := websocket.NewHandler(srv, users, websocket.Config{})
 
 // Optional - lets clients receive push over the socket. Skip this line and
 // push requests just get a request-level error back instead.
