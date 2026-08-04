@@ -124,7 +124,7 @@ function isInteractive(id: NavItemId): id is Page {
 
 function Icon({ d, size = 16 }: { d: string; size?: number }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" style={{ width: size, height: size, flexShrink: 0 }}>
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" style={{ width: size, height: size, flexShrink: 0 }}>
       <path d={d} />
     </svg>
   );
@@ -250,7 +250,7 @@ function StatusDot({ type }: { type: 'ok' | 'error' | 'warning' }) {
   const color = type === 'ok' ? C.emerald : type === 'error' ? C.red : C.yellow;
   if (type === 'ok') {
     return (
-      <svg viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14, flexShrink: 0 }}>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14, flexShrink: 0 }}>
         <circle cx="12" cy="12" r="10" />
         <path d="M9 12l2 2 4-4" />
       </svg>
@@ -258,7 +258,7 @@ function StatusDot({ type }: { type: 'ok' | 'error' | 'warning' }) {
   }
   if (type === 'warning') {
     return (
-      <svg viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14, flexShrink: 0 }}>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14, flexShrink: 0 }}>
         <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
         <line x1="12" y1="9" x2="12" y2="13" />
         <line x1="12" y1="17" x2="12.01" y2="17" />
@@ -266,7 +266,7 @@ function StatusDot({ type }: { type: 'ok' | 'error' | 'warning' }) {
     );
   }
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14, flexShrink: 0 }}>
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14, flexShrink: 0 }}>
       <circle cx="12" cy="12" r="10" />
       <line x1="15" y1="9" x2="9" y2="15" />
       <line x1="9" y1="9" x2="15" y2="15" />
@@ -850,7 +850,7 @@ export function AdminPreview() {
               style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 8, border: 'none', background: 'transparent', color: C.muted, cursor: 'pointer', padding: 0 }}
               aria-label="Toggle navigation"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" style={{ width: 16, height: 16 }}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" style={{ width: 16, height: 16 }}>
                 {sidebarOpen
                   ? <><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>
                   : <><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></>
@@ -895,7 +895,7 @@ export function AdminPreview() {
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 52, padding: '0 6px', borderBottom: `1px solid ${C.border}`, marginBottom: 8, flexShrink: 0 }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>box.example.com</span>
-            <svg viewBox="0 0 24 24" fill="none" stroke={C.faint} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14, flexShrink: 0 }}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke={C.faint} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14, flexShrink: 0 }}>
               <path d="M15 18l-6-6 6-6" />
             </svg>
           </div>
